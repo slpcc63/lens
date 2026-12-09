@@ -4,6 +4,7 @@
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const ext = process.argv[2];
+const userscript = process.argv[3] === '--userscript' ? fs.readFileSync(ext,'utf8').replace(/attachShadow\(\{mode:'closed'\}\)/g,"attachShadow({mode:'open'})") : null;
 const fixture = fs.readFileSync(path.join(__dirname,'fixture.html'),'utf8');
 const MIN = 60000;
 let mapPayload = null;
@@ -17,10 +18,11 @@ const check = (c, m) => { if (!c) throw new Error(m); };
   const profileDir = '/tmp/pw-cc-' + Date.now();
   const launch = (vp) => chromium.launchPersistentContext(profileDir, {
     executablePath: '/usr/bin/google-chrome', headless: true, viewport: vp || {width:1280,height:900},
-    args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--headless=new'],
+    args: userscript ? ['--headless=new'] : [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--headless=new'],
   });
   let ctx = await launch();
   const routes = async c => {
+    if (userscript) await c.addInitScript({ content: userscript });
     await c.route('https://sniffies.com/api/map', r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mapPayload) }));
     await c.route(/https:\/\/sniffies\.com\/(?!api).*/, r => r.fulfill({ status: 200, contentType: 'text/html', body: fixture }));
   };

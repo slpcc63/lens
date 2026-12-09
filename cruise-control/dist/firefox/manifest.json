@@ -1,0 +1,54 @@
+{
+  "manifest_version": 3,
+  "name": "Cruise Control",
+  "short_name": "Cruise Control",
+  "version": "2.0.0",
+  "description": "Private map filters, favorites and match highlights. Works with Sniffies. Not affiliated with Sniffies.",
+  "permissions": [
+    "storage"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://sniffies.com/*",
+        "https://www.sniffies.com/*"
+      ],
+      "js": [
+        "filter.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://sniffies.com/*",
+        "https://www.sniffies.com/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ],
+  "action": {
+    "default_title": "Cruise Control",
+    "default_popup": "popup.html"
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "{88243e08-6f4a-45e5-be14-da771cfb2703}",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  }
+}

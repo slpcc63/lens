@@ -1,8 +1,9 @@
 # Cruise Control 2.0.0
-- `extension/`: load unpacked in Brave/Chrome (chrome://extensions → Developer mode → Load unpacked). `cruise-control-2.0.0.zip` is the same folder zipped.
-- `extension/CHANGES.md`: what changed (2.0.0 rename and branding, 1.7.0 backlog tickets, 1.6.0 privacy fixes). QA: `QA-RESULTS.md`.
-- `brand/`: preview sheet and SVG sources for the icon set. `scripts/brand.py` regenerates the SVGs; `scripts/render.cjs` renders PNGs; `scripts/embed_favorites.py <extension> <brand/svg>` embeds icons into filter.js.
-- `assets/favorite-inactive-master.png`: the supplied hollow star as recovered from the backlog PDF.
-- Tests: `tests/run.cjs` (Playwright, real unpacked extension, synthetic page), `tests/core` (core logic).
+Run `python3 build.py`, then use:
+- **Brave / Chrome:** `dist/chrome` (chrome://extensions → Developer mode → Load unpacked) or the chrome zip.
+- **Firefox 128+:** `dist/firefox` (about:debugging → This Firefox → Load Temporary Add-on → pick its manifest.json). A permanent install needs Mozilla signing (unlisted is fine).
+- **Safari / iPhone:** `dist/cruise-control.user.js` in the Userscripts app. Settings there use page storage (see `src/CHANGES.md`).
 
-Note: this folder was edited directly on the built `filter.js` (from the 1.6.0 privacy-fixed copy), not on `work/src`, so `work/build.py` and the Safari userscript don't include it yet.
+Source is `src/` only. `brand/` holds the icon art and previews, `scripts/` the icon tools, `tests/` the browser and core suites, and `QA-RESULTS.md` the latest results.
+
+The older `work/` pipeline and root `sniffies-comfort-filter.user.js` (Lens 1.5.0) are left untouched for the Codex branches; this folder supersedes them for the extension.

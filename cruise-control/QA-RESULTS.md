@@ -1,8 +1,12 @@
 # Cruise Control 2.0.0: QA results, December 9, 2026
 
-2.0.0 is 1.7.0 renamed and rebranded. The same 40-check browser suite was re-run after the rename: **40 passed, 0 failed**. Core logic is unchanged (90/90 from 1.7.0).
+2.0.0 is 1.7.0 renamed and rebranded, built for every browser by `build.py`. Re-run on December 9 after the last change:
+- `dist/chrome` as a real unpacked extension: **40 passed, 0 failed**.
+- `dist/cruise-control.user.js` injected into the page the way Userscripts does (page world, localStorage): **40 passed, 0 failed**. This ran in Chrome, not Safari.
+- Core logic suite: **90 passed, 0 failed**.
+- `dist/firefox`: manifest built to Mozilla's documented requirements (page-world content scripts need Firefox 128; `data_collection_permissions` set to none). **Not run in Firefox or linted with web-ext**: installing web-ext was blocked in this environment.
 
-**Build:** `extension/` in this folder. SHA-256 in `SHA256SUMS.txt` (filter.js `98c58d54…`). Git: slpcc63/lens branch `claude/cruise-control-1.7.0`, commit 4d6ad25, folder `extension-1.7.0/`.
+**Build:** `src/`, packaged by `build.py` into `dist/`. SHA-256 in `SHA256SUMS.txt`. Git: slpcc63/lens branch `claude/cruise-control-1.7.0`, folder `cruise-control/`.
 **Browser:** Chrome for Testing 158, headless, real unpacked MV3 extension (`--load-extension`). Distribution method tested: unpacked only.
 **Page:** a synthetic Sniffies-like page (`tests/fixture.html`) with made-up profile ids and data. No real profiles, messages or accounts were used. **Not tested on sniffies.com, in Brave, on Firefox, Safari or a phone.**
 **Test build difference:** the only change is that the panel's shadow roots are opened so the test can click inside them.

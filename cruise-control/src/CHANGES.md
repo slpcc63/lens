@@ -7,7 +7,9 @@
   - All Doxle control icons (filter, settings, help, close, pause, play, add, remove, check, refresh) replaced with a matching line-icon set, embedded as SVG.
   - Saved-favorite star: a filled, faceted cyan-to-violet star with a bright center, drawn to pair with the supplied hollow star. It replaces the old Doxle star. If the original crystalline star turns up, drop it in as `icons/favorite/favorite-active.png` and re-run `scripts/embed_favorites.py`.
 - **Colors:** Night #0B1023, Panel #1A2247, Cyan #22D3EE (Top), Blue #3B82F6, Violet #A855F7 (Bottom), Amber #FFB547 (counts, focus). Match rings and highlights use the same cyan and violet.
-- Preview: `brand/cruise-control-brand-preview.png`.
+- Preview: `brand/cruise-control-brand-preview.png`. Other icon ideas (pin + star, radar, road, CC monogram, sliders): `brand/cruise-control-icon-options.png`.
+- **One build for every browser:** `python3 build.py` makes `dist/chrome` (Brave/Chrome), `dist/firefox` (Firefox 128+, add-on ID {88243e08-6f4a-45e5-be14-da771cfb2703}, declares no data collection) and `dist/cruise-control.user.js` (Safari/iPhone through the Userscripts app), plus zips. It replaces the old Lens 1.5.0 userscript.
+- **Safari userscript storage:** userscripts have no private extension storage, so in Safari, settings and favorites use the page's localStorage, the way Lens 1.5 did. That means Sniffies' own scripts could read them there. Brave, Chrome and Firefox keep them private.
 
 ---
 

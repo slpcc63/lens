@@ -11,7 +11,7 @@ function createComfortCore() {
   const activityChoices = [['any','Any time / offline'],['10','10 minutes'],['30','30 minutes'],['60','1 hour']];
   // CC-003..CC-009: profile attributes read from what Sniffies shows or sends.
   // Values are never hardcoded (except Location's approved Host / Travel); the
-  // chips list what Lens has actually seen. Titles are matched without "my ".
+  // chips list what Cruise Control has actually seen. Titles are matched without "my ".
   const profileAttributes = [
     {key:'location',label:'Location',titles:['location','host / travel','host/travel','host or travel','hosting','can host'],fields:['hosting','hostortravel','hosttravel','canhost'],fixed:[['host','Host'],['travel','Travel']]},
     {key:'lookingfor',label:'Looking for',titles:['looking for'],fields:['lookingfor']},
