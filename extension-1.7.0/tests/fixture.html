@@ -1,0 +1,17 @@
+<!doctype html><html><head><meta name=viewport content="width=device-width"><style>
+body{margin:0;font:14px sans-serif}#map{position:relative;width:100vw;height:60vh;background:#223}
+.maplibregl-marker{position:absolute;left:0;top:0}
+.marker-container{position:relative;width:52px;height:52px}
+.marker-avatar-image{position:absolute;left:4px;top:4px;width:44px;height:44px;border-radius:50%;border:3px solid #7fd3ff;box-sizing:border-box;background:#889}
+.marker-container.chat-history .marker-avatar-image{border-color:#1a3d8f}
+.native-fav{position:absolute;right:10px;top:10px;width:30px;height:30px}
+app-profile{display:block;position:relative;width:360px;height:420px;background:#eee}
+</style></head><body>
+<div id=map></div>
+<div id=profile-area></div>
+<script>
+const ids = window.ids = {a:'507f1f77bcf86cd799439011',b:'507f1f77bcf86cd799439012',c:'507f1f77bcf86cd799439013',d:'507f1f77bcf86cd799439014',e:'507f1f77bcf86cd799439015',me:'507f1f77bcf86cd799439099'};
+let i=0;
+document.getElementById('map').innerHTML = Object.entries(ids).map(([n,id]) => `<div class="maplibregl-marker" style="transform:translate(${40+(i++)*80}px,60px)"><div id="${id}" class="marker-container ${n==='me'?'current-visitor':'user'} ${n==='e'?'chat-history':''}" data-testid="${n==='me'?'cv-marker-container':'markerUserContainer'}"><div class="marker-avatar-image" data-testid="m-${n}"></div></div></div>`).join('');
+window.loadMap = () => fetch('https://sniffies.com/api/map').then(r => r.json());
+</script></body></html>

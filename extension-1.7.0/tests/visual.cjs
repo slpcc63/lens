@@ -1,0 +1,24 @@
+const { chromium } = require('playwright'); const fs=require('fs'), path=require('path');
+(async () => {
+  const ext = process.argv[2]; const fixture = fs.readFileSync(path.join(__dirname,'fixture.html'),'utf8');
+  const ctx = await chromium.launchPersistentContext('/tmp/pw-vis-'+Date.now(), { executablePath:'/usr/bin/google-chrome', headless:true, viewport:{width:900,height:900}, colorScheme:'dark', args:[`--disable-extensions-except=${ext}`,`--load-extension=${ext}`,'--headless=new'] });
+  const now=Date.now(); const ids=['507f1f77bcf86cd799439011','507f1f77bcf86cd799439012','507f1f77bcf86cd799439013'];
+  const payload={users:ids.map((id,i)=>({_id:id,connectUpdateTime:new Date(now-60000).toISOString(),data:{profile:{extended:{sexuality:{lookingFor:[['Friends','Dates'],['Right Now'],['Dates','Chat']][i]},kinks:[['Leather'],['Gear'],[]][i],health:{drugAbuse:[]}}}}}))};
+  await ctx.route('https://sniffies.com/api/map', r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify(payload)}));
+  await ctx.route(/https:\/\/sniffies\.com\/(?!api).*/, r=>r.fulfill({status:200,contentType:'text/html',body:fixture}));
+  const page = await ctx.newPage(); await page.goto('https://sniffies.com/profile/'+ids[1]); await page.waitForTimeout(400);
+  await page.evaluate(()=>loadMap()); await page.waitForTimeout(400);
+  await page.evaluate(id=>{document.getElementById('profile-area').innerHTML=`<app-profile><div id="profile-${id}" style="height:400px;background:#556"><button class="native-fav">★</button></div></app-profile>`;},ids[1]);
+  const sh=s=>page.locator('#scf-controls-v1').locator(s);
+  await sh('#chip').click(); await page.waitForTimeout(200);
+  await sh('[data-rule-group="top"]').click(); await sh('[data-attr-group="lookingfor"] .chip').filter({hasText:'Friends'}).click();
+  await sh('[data-rule-group="bottom"]').click(); await sh('[data-attr-group="lookingfor"] .chip').filter({hasText:'Dates'}).click();
+  await sh('[data-rule-group="filters"]').click(); await sh('[data-chat="with"]').click(); await sh('[data-attr-group="lookingfor"] .chip').filter({hasText:'Friends'}).click();
+  await sh('[data-attr-group="lookingfor"] .chip').filter({hasText:'Dates'}).click();
+  await page.waitForTimeout(400);
+  await sh('#activity').scrollIntoViewIfNeeded();
+  await page.screenshot({path:path.join(__dirname,'vis-panel.png')});
+  await sh('#close').click(); await page.waitForTimeout(300);
+  await page.screenshot({path:path.join(__dirname,'vis-map.png'),clip:{x:0,y:0,width:520,height:560}});
+  await ctx.close();
+})();

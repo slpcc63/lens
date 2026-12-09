@@ -1,0 +1,58 @@
+# Lens 1.7.0: Cruise Control backlog (CC-001 to CC-012)
+
+Built on Lens 1.6.0 (the privacy-fixed copy in `lens-brave-fixed`, itself from 1.5.1). The 1.6.0 notes follow below. Not released, not published, not tested on the live site.
+
+## Stage 1: favorites
+- **CC-011 favorite icons.** The profile star is now a real toggle button (`aria-pressed`, accessible name, 42 px target) showing the supplied hollow cyan-to-purple star when not saved. Icons are bundled in `icons/favorite/` and embedded as local data URIs (no web requests). Both states render in the same 32 × 32 box. Map pins of saved friends show the saved-state icon.
+  - **Gap:** the original *filled crystalline* star was not in the backlog export. Until it is supplied, the saved state uses the previous Lens star as a stand-in, and Technical status says "interim". To finish: save it as `icons/favorite/favorite-active.png` and run `python3 scripts/embed_favorites.py <extension folder>`.
+  - The hollow star came from the PDF export (1254 px with alpha). Its master is kept as `favorite-inactive-master.png`; the shipped file is trimmed and resized to 96 px (10 KB).
+- **CC-002 duplicate stars.** Cause found in the code: the profile selector `app-profile [id^="profile-"]` also matches inner elements such as `id="profile-photos"`, and on a `/profile/<id>` route each of them got its own Lens star. Lens now uses only the outermost profile element, keeps one star per profile id, removes any stray Lens star it doesn't own, and attaches listeners once per star. Sniffies' own favorite button is never touched. Technical status counts Lens favorite controls per open profile.
+
+## Stage 2: online status
+- **CC-001.** The picker now offers Any time / offline, 10 minutes, 30 minutes and 1 hour. The old picker had no "any" option, so a chosen window could not be removed. Any time / offline removes the online rule entirely; changes apply at once, are saved, and Reset restores Any time. A rule saved earlier as "Online now" still works and shows as "Online now (saved earlier)" until it is changed.
+
+## Stage 3: profile detail filters
+- **CC-003 to CC-009.** One reusable toggle-chip group (buttons with `aria-pressed`, keyboard and pointer, visible focus, a per-group Clear) renders Location, Looking for, Into, Expression, Fetishes, Kinks and Interaction.
+  - Any selected value in a group matches (OR); every group with a selection must match (AND).
+  - Location offers the approved Host and Travel; any value containing "host" or "travel" maps to them.
+  - Other groups list only values Lens has actually seen. The list of seen labels (no profile ids) is kept in extension storage so the chips are there after a reload.
+  - Values are normalized for case, spacing, apostrophes and camelCase/underscores, then deduplicated.
+  - Sources: (1) profile rows whose title matches the attribute (with or without "My "), read the same way as the existing Comfort Levels row; (2) fields of the same name inside the profile data Sniffies already sends. **Both field names are unverified guesses** until checked on the live site; Technical status lists the row titles and stat ids it sees, to make that check quick.
+  - Missing vs unknown vs empty: never seen → missing; seen but unreadable or `null` → unknown; an explicit empty list → empty. Missing and unknown follow the "When details are missing" setting. Empty is a confirmed mismatch.
+  - Works in Filters (hides) and in Top/Bottom Preferences (one scoring point per group).
+
+## Stage 4: chat history
+- **CC-010.** A three-option control (Any / With history / Without history, a radio group with arrow keys). Status is `present`, `absent` or `unknown`.
+  - Sources, semantic first: a boolean chat flag on the profile record (names such as `hasChat`, unverified), then a map-marker class that names chat state (such as `has-chat`, unverified). Colour is never used.
+  - Unknown is never treated as "no history". It follows the missing-details setting. Message contents are not read; chat, message and conversation responses are still skipped by the bridge.
+  - Native chat indicators are untouched. Technical status shows with / without / unknown counts and the marker class names seen.
+
+## Stage 5: match rings
+- **CC-012.** Map-pin Top/Bottom matches now use a separate ring layer instead of an outline on the photo: 4 px ring, static glow (`box-shadow`), concentric with the avatar, 2 px clear of it so Sniffies' own border (online or chat colour) stays visible, `pointer-events: none`, no animation, and repositioned only when the avatar's size changes. "Both" adds a second violet ring. Match scoring is unchanged. Photo cards and open profiles keep the existing outline. Whether rings belong outside the map is still an open question.
+
+## Also fixed
+- An existing bug (in 1.5.x and 1.6.0): re-applying `inert` to an already hidden pin fired a mutation that started a new scan every 70 ms for as long as any profile was hidden. Lens now makes no DOM changes while idle.
+- Reset button contrast in light mode.
+
+---
+
+# Lens 1.6.0 (copy of 1.5.1; the original is unchanged)
+
+## Privacy: settings and favorites out of the page
+- Favorites, friend names, filter rules, preference ranges, settings, on/off state and the button position now live in `chrome.storage.local` (new `storage` permission). Sniffies' own scripts cannot read it.
+- On first run, 1.5.1 data is moved from sniffies.com's localStorage into extension storage, then deleted from localStorage. Other localStorage keys are untouched.
+- The panel and favorite stars now render in closed shadow roots, so page scripts can't read names off the panel either.
+- `filter.js` (UI, filtering, storage) now runs in the extension's isolated world. Only the new `bridge.js` runs in the page's world. It holds no settings or names, and only passes response text one way, page to extension, through a `lens-bridge-v1` DOM event.
+
+## Fewer page changes
+- The `JSON.parse` override is gone. It was a fallback for Safari userscripts that start late, which an extension at document_start doesn't need, and the fetch/XHR/WebSocket readers already pick up the same map lists.
+- `fetch`, `XMLHttpRequest.open` and `WebSocket` are still wrapped (read-only, Sniffies URLs only, chat/account/payment paths skipped, 4 MB cap). Which of the three actually carries map data on Sniffies needs a live check: the Technical status panel counts each.
+
+## Branding
+- Name: "Lens — Comfort Filter". "Sniffies" appears only as "Works with Sniffies" in the description.
+- "DOXLE FAMILY" is replaced with the placeholder "BRAND TBD" in the popup and the panel.
+
+## Not done here
+- Firefox gecko ID and the `world: "MAIN"` check (fix 4 in the handoff).
+- Live test on sniffies.com. Tested only in headless Chromium against a mock page.
+- A page script could still dispatch fake `lens-bridge-v1` events to show fake profile data in the panel. It can't read anything back.
