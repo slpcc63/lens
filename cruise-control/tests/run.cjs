@@ -188,7 +188,7 @@ const check = (c, m) => { if (!c) throw new Error(m); };
   await test('CC-002 native favorite control preserved', async () => { check(await page.locator('.native-fav').count() === 1, 'native star missing'); });
   await test('CC-011 toggle is a button with accessible name and aria-pressed=false', async () => {
     const s = page.locator('.scf-profile-star-v1 button');
-    check(await s.getAttribute('aria-pressed') === 'false', 'pressed'); check((await s.getAttribute('aria-label')).includes('Lens'), 'label');
+    check(await s.getAttribute('aria-pressed') === 'false', 'pressed'); check((await s.getAttribute('aria-label')).includes('Cruise Control'), 'label');
     const src = await page.locator('.scf-profile-star-v1 img').getAttribute('src');
     check(src.startsWith('data:image/png'), 'not local asset');
   });
@@ -249,7 +249,7 @@ const check = (c, m) => { if (!c) throw new Error(m); };
     await sh('[data-attr-group="lookingfor"] .chip').filter({ hasText: 'Friends' }).click();
     await sh('[data-rule-group="bottom"]').click(); await sh('[data-attr-group="kinks"] .chip').filter({ hasText: 'Leather' }).click(); await wait(300);
     const pref = await page.evaluate(id => [document.getElementById(id).getAttribute('data-scf-map-preference'), getComputedStyle(document.getElementById(id).querySelector('.scf-match-ring')).boxShadow], I.a);
-    check(pref[0] === 'both' && pref[1].includes('148, 116, 255'), JSON.stringify(pref));
+    check(pref[0] === 'both' && pref[1].includes('168, 85, 247'), JSON.stringify(pref));
   });
   await test('Performance: no DOM mutations by Lens while idle', async () => {
     const n = await page.evaluate(() => new Promise(res => { let c = 0; const seen = {}; const o = new MutationObserver(r => { c += r.length; for (const m of r) { const k = m.type + ':' + (m.attributeName || '') + ':' + (m.target.id || m.target.className || m.target.nodeName); seen[k] = (seen[k] || 0) + 1; } }); setTimeout(() => console.log('MUT', JSON.stringify(seen)), 1490); o.observe(document.documentElement, { subtree: true, childList: true, attributes: true }); setTimeout(() => { o.disconnect(); res(c); }, 1500); }));

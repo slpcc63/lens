@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "Lens — Comfort Filter",
-  "short_name": "Lens",
-  "version": "1.7.0",
+  "name": "Cruise Control",
+  "short_name": "Cruise Control",
+  "version": "2.0.0",
   "minimum_chrome_version": "111",
-  "description": "Privately filter profiles, save favorites, and highlight preference matches. Works with Sniffies.",
+  "description": "Private map filters, favorites and match highlights. Works with Sniffies. Not affiliated with Sniffies.",
   "permissions": ["storage"],
   "content_scripts": [
     {
@@ -30,7 +30,7 @@
     }
   ],
   "action": {
-    "default_title": "Lens",
+    "default_title": "Cruise Control",
     "default_popup": "popup.html"
   },
   "icons": {

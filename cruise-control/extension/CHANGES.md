@@ -1,4 +1,17 @@
-# Lens 1.7.0: Cruise Control backlog (CC-001 to CC-012)
+# Cruise Control 2.0.0: new name and branding
+
+- **Renamed** from Lens to Cruise Control everywhere: extension name, toolbar title, popup, panel, help, accessibility labels, diagnostics. "BRAND TBD" and every Doxle name are gone. The description says "Works with Sniffies. Not affiliated with Sniffies."
+- **Internal names** changed too: the page-to-extension event is now `cc-bridge-v1`, and the code uses `CC_ICONS` and `data-cc-control`. Storage keys (`sniffies-comfort-filter.*`) are kept on purpose, so saved filters and favorites carry over.
+- **New original artwork** (sources in `brand/svg`, generator `scripts/brand.py`):
+  - App icon: a cruise dial (gradient gauge, white needle, amber hub) on a night-blue tile. A simpler, heavier version is used at 16 and 32 px.
+  - All Doxle control icons (filter, settings, help, close, pause, play, add, remove, check, refresh) replaced with a matching line-icon set, embedded as SVG.
+  - Saved-favorite star: a filled, faceted cyan-to-violet star with a bright center, drawn to pair with the supplied hollow star. It replaces the old Doxle star. If the original crystalline star turns up, drop it in as `icons/favorite/favorite-active.png` and re-run `scripts/embed_favorites.py`.
+- **Colors:** Night #0B1023, Panel #1A2247, Cyan #22D3EE (Top), Blue #3B82F6, Violet #A855F7 (Bottom), Amber #FFB547 (counts, focus). Match rings and highlights use the same cyan and violet.
+- Preview: `brand/cruise-control-brand-preview.png`.
+
+---
+
+# 1.7.0: Cruise Control backlog (CC-001 to CC-012)
 
 Built on Lens 1.6.0 (the privacy-fixed copy in `lens-brave-fixed`, itself from 1.5.1). The 1.6.0 notes follow below. Not released, not published, not tested on the live site.
 

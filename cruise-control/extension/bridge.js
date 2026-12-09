@@ -1,14 +1,14 @@
-// Lens 1.7.0 — page-side observer.
-// This is the only part of Lens that runs in the page's own JavaScript world.
+// Cruise Control 2.0.0 — page-side observer.
+// This is the only part of Cruise Control that runs in the page's own JavaScript world.
 // It reads copies of the responses the page already receives and hands the text
 // to the extension's private side (filter.js). It makes no requests, never
 // rewrites a response, and holds no settings, favorites or names.
 (() => {
   'use strict';
   if (window.top !== window.self) return;
-  const CHANNEL = 'lens-bridge-v1';
+  const CHANNEL = 'cc-bridge-v1';
   const MAX_BYTES = 4 * 1024 * 1024;
-  // Bound originals now, so later page changes to these globals do not affect Lens.
+  // Bound originals now, so later page changes to these globals do not affect Cruise Control.
   const dispatch = EventTarget.prototype.dispatchEvent.bind(document);
   const Custom = CustomEvent;
   // detail is always a string: "<kind>\n<payload text>". Strings cross between

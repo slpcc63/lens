@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+<defs><linearGradient id="g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#22D3EE"/><stop offset="0.5" stop-color="#3B82F6"/><stop offset="1" stop-color="#A855F7"/></linearGradient><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1A2247"/><stop offset="1" stop-color="#0B1023"/></linearGradient></defs>
+<rect x="2" y="2" width="96" height="96" rx="24" fill="url(#bg)"/>
+<path d="M25.96 78.04 A34 34 0 1 1 74.04 78.04" fill="none" stroke="url(#g)" stroke-width="11" stroke-linecap="round"/>
+<line x1="21.0" y1="61.8" x2="25.9" y2="60.5" stroke="#ffffff55" stroke-width="2.5" stroke-linecap="round"/><line x1="24.0" y1="39.0" x2="28.3" y2="41.5" stroke="#ffffff55" stroke-width="2.5" stroke-linecap="round"/><line x1="42.2" y1="25.0" x2="43.5" y2="29.9" stroke="#ffffff55" stroke-width="2.5" stroke-linecap="round"/><line x1="65.0" y1="28.0" x2="62.5" y2="32.3" stroke="#ffffff55" stroke-width="2.5" stroke-linecap="round"/><line x1="79.0" y1="46.2" x2="74.1" y2="47.5" stroke="#ffffff55" stroke-width="2.5" stroke-linecap="round"/><line x1="76.0" y1="69.0" x2="71.7" y2="66.5" stroke="#ffffff55" stroke-width="2.5" stroke-linecap="round"/><line x1="50" y1="54" x2="63.50" y2="30.62" stroke="#fff" stroke-width="8" stroke-linecap="round"/>
+<circle cx="50" cy="54" r="8" fill="#FFB547"/>
+</svg>

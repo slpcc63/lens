@@ -1,6 +1,8 @@
-# Lens 1.7.0 (Cruise Control backlog): QA results, December 9, 2026
+# Cruise Control 2.0.0: QA results, December 9, 2026
 
-**Build:** `extension/` in this folder. SHA-256 in `SHA256SUMS.txt` (filter.js `98c58d54…`). Git: branch `claude/cruise-control-1.7.0` in slpcc63/lens (folder `extension-1.7.0/`).
+2.0.0 is 1.7.0 renamed and rebranded. The same 40-check browser suite was re-run after the rename: **40 passed, 0 failed**. Core logic is unchanged (90/90 from 1.7.0).
+
+**Build:** `extension/` in this folder. SHA-256 in `SHA256SUMS.txt` (filter.js `98c58d54…`). Git: slpcc63/lens branch `claude/cruise-control-1.7.0`, commit 4d6ad25, folder `extension-1.7.0/`.
 **Browser:** Chrome for Testing 158, headless, real unpacked MV3 extension (`--load-extension`). Distribution method tested: unpacked only.
 **Page:** a synthetic Sniffies-like page (`tests/fixture.html`) with made-up profile ids and data. No real profiles, messages or accounts were used. **Not tested on sniffies.com, in Brave, on Firefox, Safari or a phone.**
 **Test build difference:** the only change is that the panel's shadow roots are opened so the test can click inside them.
@@ -18,7 +20,7 @@
 | CC-003 Location | Done, live check needed | Host / Travel chips; Host OR Travel; field names unverified |
 | CC-004 to CC-009 | Done, live check needed | Chips built from seen values; deduplicated; OR within, AND between; explicit empty ≠ missing; Clear; keyboard; saved across reload; DOM rows feed values. Field and row names unverified |
 | CC-010 Chat history | Done, live check needed | 3-state radio group with arrow keys; with/without/any; unknown follows missing-details; class-name detection; native indicator untouched. Real Sniffies signal not yet identified |
-| CC-011 Favorite icons | **Partly done** | Toggle button, aria-pressed, accessible name, local asset, same 32 px box both states, switches on save. **Filled star asset missing; interim icon in use** |
+| CC-011 Favorite icons | Done (saved star is new art, not the lost original) | Toggle button, aria-pressed, accessible name, local asset, same 32 px box both states, switches on save. Saved-state star drawn for Cruise Control to pair with the supplied hollow star |
 | CC-012 Match rings | Done | Ring present, concentric (±1 px), 4 px, static glow, no animation, pointer-events none, 2 px outside avatar so native border shows; removed when match ends; dual ring for both |
 | Cross-cutting | See below | |
 
@@ -35,9 +37,9 @@
 
 ## What a live check needs (before a release candidate)
 1. Load `extension/` unpacked in Brave on the Mac and open Sniffies.
-2. Open a few profiles, then open Lens → Settings → Technical status. Send back only the lines "Profile rows seen", "Profile stat ids seen", "Map marker classes seen" and "Chat history on map". Those are field names and counts, no names or messages.
+2. Open a few profiles, then open Cruise Control → Settings → Technical status. Send back only the lines "Profile rows seen", "Profile stat ids seen", "Map marker classes seen" and "Chat history on map". Those are field names and counts, no names or messages.
 3. From those, confirm or correct the attribute row titles (CC-003 to CC-009) and the chat-history signal (CC-010), and check the ring and star placement on real pins and profiles.
-4. Supply the filled crystalline star (CC-011).
+4. Optional: if the original filled crystalline star turns up, swap it in (CC-011).
 
 ## Not covered by the backlog's prerequisites
 - PROJECT-REPOSITORY-STANDARD.md, Compass metadata and issue reconciliation were not checked. The repo has 2 open issues (#1 Safari distribution, #2 iPhone settings sync); neither overlaps CC-001 to CC-012, so no ticket was duplicated.
