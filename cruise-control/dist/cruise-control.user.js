@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cruise Control
 // @namespace    cruise-control.local
-// @version      2.1.0
+// @version      2.2.0
 // @description  Private map filters, favorites and match highlights. Works with Sniffies. Not affiliated with Sniffies.
 // @match        https://sniffies.com/*
 // @match        https://www.sniffies.com/*
@@ -121,7 +121,7 @@
   } catch {}
 })();
 
-// Cruise Control 2.1.0 — private local filtering and preference highlighting. Works with Sniffies.
+// Cruise Control 2.2.0 — private local filtering and preference highlighting. Works with Sniffies.
 (()=>{
 'use strict';
 function createComfortCore() {
@@ -150,12 +150,17 @@ function createComfortCore() {
   const attributeByKey = new Map(profileAttributes.map(a => [a.key,a]));
   // CC-010: chat history is a filter value, not message content.
   const chatChoices = [['any','Any'],['with','With history'],['without','Without history']];
+  // 2.2: account fields read from the record (unverified field names) or the map pin's icons.
+  const profileTypes = [['verified','Verified'],['registered','Registered'],['anonymous','Anonymous']];
   const ruleAttributes = [
     ...comfortOptions.map(([id,label]) => [`comfort:${id}`,label]),
     ...bodies.map(([id,label]) => [`body:${id}`,`Body: ${label}`]),
     ...positions.map(([id,label]) => [`position:${id}`,`Position: ${label}`]),
     ...activityOptions.map(([id,label]) => [`activity:${id}`,label]),
-    ['chat:with','Chat history: with'],['chat:without','Chat history: without']
+    ['chat:with','Chat history: with'],['chat:without','Chat history: without'],
+    ...profileTypes.map(([id,label]) => [`ptype:${id}`,`Profile type: ${label}`]),
+    ['visiting:yes','Visiting'],['visiting:no','Not visiting'],
+    ['photo:yes','Has photo'],['photo:no','No photo']
   ];
   // "Looking For" -> "looking for"; "lookingFor"/"looking_for" -> "looking for".
   function valueKey(value) {
@@ -313,7 +318,51 @@ function createComfortCore() {
     if (rawProfiles.some(p => p && own(p,'extended') && p.extended === null)) for (const a of profileAttributes) patch['attr_'+a.key] = null;
     const chat = chatStatusFromRecord(record);
     if (chat) patch.chat = chat;
+    Object.assign(patch,accountPatch(record));
     return patch;
+  }
+  // Profile type, visiting and photo from the record. Field names are guesses
+  // (unverified on live Sniffies); only explicit booleans or strings count.
+  function accountPatch(record) {
+    const patch = {};
+    const sources = [record,record?.data,record?.data?.profile,record?.publicProfile,record?.profile].filter(s => s && typeof s === 'object');
+    let verified, anonymous, type;
+    for (const source of sources) for (const name of Object.keys(source)) {
+      const k = fieldKey(name), v = source[name];
+      if (['isverified','verified','idverified','isidverified'].includes(k) && typeof v === 'boolean') verified ??= v;
+      else if (['isanonymous','anonymous','isanon','anon','anonymousmode'].includes(k) && typeof v === 'boolean') anonymous ??= v;
+      else if (['accounttype','usertype','profiletype','membertype'].includes(k) && typeof v === 'string') {
+        const t = normalize(v);
+        type ??= /verif/.test(t) ? 'verified' : /anon/.test(t) ? 'anonymous' : /regist|member|basic|standard/.test(t) ? 'registered' : undefined;
+      }
+      else if (['isvisiting','visiting','isvisitor','visitor','istraveling','istravelling','travelmode','intravelmode'].includes(k) && typeof v === 'boolean') patch.visiting ??= v;
+      else if (['hasphoto','hasphotos','hasprofilephoto','hasprofileimage','hasavatar','hasprimaryphoto'].includes(k) && typeof v === 'boolean') patch.photo ??= v;
+      else if (['primaryphoto','profilephoto','profileimage','avatar','avatarurl','primaryimage','mainphoto'].includes(k)) {
+        if (v === null || v === '') patch.photo ??= false;
+        else if (typeof v === 'string' || (typeof v === 'object' && !Array.isArray(v))) patch.photo ??= true;
+      }
+    }
+    if (type) patch.ptype = type;
+    else if (verified === true) patch.ptype = 'verified';
+    else if (anonymous === true) patch.ptype = 'anonymous';
+    else if (verified === false && anonymous === false) patch.ptype = 'registered';
+    return patch;
+  }
+  // Map pin icons (globe = visiting, mask = anonymous, check = verified, orange
+  // house = hosting). Names come from classes, test ids, alt text and image file
+  // names; which ones Sniffies uses is unverified.
+  function pinSignals(tokens) {
+    const out = {};
+    for (const token of tokens) {
+      const t = String(token).toLowerCase();
+      if (/globe|visit/.test(t)) out.visiting = true;
+      if (/mask|anon/.test(t)) out.anonymous = true;
+      if (/verif|check[-_]?mark|badge[-_]?check/.test(t)) out.verified = true;
+      if (/(^|[-_ /])(host|hosting|can[-_]?host|house|home)([-_ .]|$)/.test(t)) out.host = true;
+      if (/(^|[-_ /])(travel|travels|traveling|can[-_]?travel|car)([-_ .]|$)/.test(t)) out.travel = true;
+      if (/no[-_]?photo|placeholder|silhouette|default[-_]?(avatar|photo|image)|avatar[-_]?(empty|blank|default)/.test(t)) out.noPhoto = true;
+    }
+    return out;
   }
   // Looks for the attribute fields by name inside the profile's extended data
   // (two levels deep). Field names are unverified guesses; the DOM rows are the
@@ -485,6 +534,8 @@ function createComfortCore() {
       const values = data?.['attr_'+id], wanted = String(attribute).split(':').slice(2).join(':');
       return Array.isArray(values) ? values.includes(wanted) : null;
     }
+    if (kind === 'ptype') return data?.ptype == null ? null : data.ptype === id;
+    if (kind === 'visiting' || kind === 'photo') { const v = data?.[kind]; return typeof v !== 'boolean' ? null : id === 'yes' ? v : !v; }
     if (kind === 'chat') {
       const status = data?.chat;
       if (status !== 'present' && status !== 'absent') return null; // unknown is never "no history"
@@ -530,7 +581,9 @@ function createComfortCore() {
     let total = 0, matched = 0;
     const groups = new Map();
     for (const rule of rules || []) {
-      if (rule.attribute.startsWith('attr:')) { const d = ruleDomain(rule.attribute); groups.set(d,(groups.get(d) || false) || ruleMatches(data,rule,now) === true); continue; }
+      // 2.2: every multi-choice "has" group (body, position, profile type...) is one point, like attr groups.
+      if (rule.condition === 'has' && !rule.attribute.startsWith('comfort:')) { const d = ruleDomain(rule.attribute); groups.set(d,(groups.get(d) || false) || ruleMatches(data,rule,now) === true); continue; }
+      if (rule.attribute.startsWith('attr:')) { const d = 'not:'+rule.attribute; groups.set(d,ruleMatches(data,rule,now) === true); continue; }
       total++;
       if (ruleMatches(data,rule,now) === true) matched++;
     }
@@ -628,7 +681,7 @@ function createComfortCore() {
     try { const url = new URL(value,base);return /^(https:|wss:)$/.test(url.protocol) && (url.hostname === 'sniffies.com' || url.hostname.endsWith('.sniffies.com')); } catch { return false; }
   }
   const drainLabels = () => labelSink.splice(0);
-  return {parseTag,drainLabels,knownCategories,valueKey,attributeForTitle,attributeValues,validAttributeRule,profileAttributes,attributeByKey,activityChoices,chatChoices,chatStatusFromTokens,chatStatusFromRecord,attributePatch,normalize,validId,comfortOptions,comfortValues,displayComfort,bodies,positions,activityOptions,ruleAttributes,ranges,defaults,sanitizeConfig,sanitizeFavorites,profilePath,routeProfileId,sanitizeRuleGroups,rulesFromConfig,ruleValue,ruleMatches,evaluateRuleSet,scoreRules,scoreRanges,combineScores,comfortValue,profilePatch,recordsFrom,presence,evaluate,matchesPosition,positionFromIcons,toCanonical,displayValue,displayPatch,parsePayload,isSniffiesURL};
+  return {profileTypes,pinSignals,accountPatch,parseTag,drainLabels,knownCategories,valueKey,attributeForTitle,attributeValues,validAttributeRule,profileAttributes,attributeByKey,activityChoices,chatChoices,chatStatusFromTokens,chatStatusFromRecord,attributePatch,normalize,validId,comfortOptions,comfortValues,displayComfort,bodies,positions,activityOptions,ruleAttributes,ranges,defaults,sanitizeConfig,sanitizeFavorites,profilePath,routeProfileId,sanitizeRuleGroups,rulesFromConfig,ruleValue,ruleMatches,evaluateRuleSet,scoreRules,scoreRanges,combineScores,comfortValue,profilePatch,recordsFrom,presence,evaluate,matchesPosition,positionFromIcons,toCanonical,displayValue,displayPatch,parsePayload,isSniffiesURL};
 }
 
 
@@ -646,7 +699,8 @@ const STORE_KEYS = [
   'sniffies-comfort-filter.button-position.v1',
   'sniffies-comfort-filter.attribute-values.v1',
   'sniffies-comfort-filter.attribute-values.v2',
-  'sniffies-comfort-filter.match-threshold.v1'
+  'sniffies-comfort-filter.match-threshold.v1',
+  'sniffies-comfort-filter.form-builder.v1'
 ];
 const storeCache = new Map();
 const storeListeners = [];
@@ -884,11 +938,13 @@ const runCruiseControl = () => {
     settings: svgIcon('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
     help: svgIcon('<circle cx="12" cy="12" r="9.5"/><path d="M9.3 9.3a2.8 2.8 0 1 1 3.9 2.6c-.8.4-1.2 1-1.2 1.9v.4"/><path d="M12 17.2h.01"/>'),
     close: svgIcon('<path d="M6 6l12 12M18 6L6 18"/>'),
-    add: svgIcon('<path d="M12 6v12M6 12h12"/>')
+    add: svgIcon('<path d="M12 6v12M6 12h12"/>'),
+    chevron: svgIcon('<path d="M7 10l5 5 5-5"/>')
   };
   const RULES = 'sniffies-comfort-filter.rules.v1';
   const PREFERENCE_RANGES = 'sniffies-comfort-filter.preference-ranges.v1';
   const groupNames = {filters:'Filters',top:'Top Match',bottom:'Bottom Match'};
+  const groupTitles = {filters:'Hides profiles that don’t match.',top:'Rings profiles that match your Top choices.',bottom:'Rings profiles that match your Bottom choices.'};
   let activeRuleGroup = 'filters', ruleGroups = core.sanitizeRuleGroups(null);
   const emptyRanges = () => Object.fromEntries(Object.keys(core.ranges).map(key => [key,[null,null]]));
   const sanitizePreferenceRanges = value => {
@@ -946,13 +1002,14 @@ const runCruiseControl = () => {
     renderModeHint(); schedule();
   }
   const modeHints = {
-    filters: () => 'Hides profiles that don’t match.',
-    top: () => `Highlights profiles matching more than ${thresholds.top}% of these with a cyan ring.`,
-    bottom: () => `Highlights profiles matching more than ${thresholds.bottom}% of these with a violet ring.`
+    filters: () => '',
+    top: () => `Profiles matching more than ${thresholds.top}% of these get a cyan ring.`,
+    bottom: () => `Profiles matching more than ${thresholds.bottom}% of these get a violet ring.`
   };
   function renderModeHint() {
     if (!shadow) return;
-    shadow.getElementById('mode-hint').textContent = modeHints[activeRuleGroup]();
+    const hint = shadow.getElementById('mode-hint'), text = modeHints[activeRuleGroup]();
+    if (hint.textContent !== text) hint.textContent = text;
     const row = shadow.getElementById('threshold-row'), input = shadow.getElementById('threshold');
     row.hidden = activeRuleGroup === 'filters';
     if (activeRuleGroup !== 'filters') {
@@ -966,6 +1023,7 @@ const runCruiseControl = () => {
     if (domain === 'comfort') return core.comfortOptions.map(([id,label]) => [id,label,'']);
     if (domain === 'body') return core.bodies.map(([id,label]) => [id,label,'']);
     if (domain === 'position') return core.positions.map(([id,label]) => [id,label,'']);
+    if (domain === 'ptype') return core.profileTypes.map(([id,label]) => [id,label,'']);
     const key = domain.split(':')[1], attribute = core.attributeByKey.get(key);
     if (attribute.fixed) return attribute.fixed.map(([id,label]) => [id,label,'']);
     const options = new Map(Object.entries(vocabulary[key] || {}).map(([k,v]) => [k,[k,v.l,v.c || '']]));
@@ -985,95 +1043,249 @@ const runCruiseControl = () => {
     const option = domainOptions(domain).find(([v]) => v === value);
     return `${rule.condition === 'has' ? 'Has' : 'Doesn’t have'} · ${option?.[1] || value}`;
   }
-  // Chip sets (Body type, Role / position, Location, Looking for, Into): tap to toggle.
-  function renderChips(container) {
-    const domain = container.dataset.chips, options = domainOptions(domain);
-    const signature = options.map(([v]) => v).join('|');
-    if (container.dataset.signature !== signature) {
-      const focused = shadow.activeElement?.closest?.('.chip')?.dataset.value;
-      container.replaceChildren();
-      if (!options.length) { const hint = document.createElement('p'); hint.className = 'hint'; hint.textContent = 'Appears after you open a few profiles.'; container.append(hint); }
-      for (const [value,label] of options) {
-        const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'chip'; chip.dataset.value = value; chip.textContent = label; chip.setAttribute('aria-pressed','false');
-        chip.addEventListener('click',() => {
-          const selected = new Set(domainRules(domain).filter(r => r.condition === 'has').map(r => r.attribute.slice(domain.length+1)));
-          selected.has(value) ? selected.delete(value) : selected.add(value);
-          replaceCategoryRules(domain,[...selected]);
-        });
-        container.append(chip);
-        if (focused === value) chip.focus();
-      }
-      container.dataset.signature = signature;
-    }
-    const selected = new Set(domainRules(domain).filter(r => r.condition === 'has').map(r => r.attribute.slice(domain.length+1)));
-    for (const chip of container.querySelectorAll('.chip')) { const on = String(selected.has(chip.dataset.value)); if (chip.getAttribute('aria-pressed') !== on) chip.setAttribute('aria-pressed',on); }
+  // ---- 2.2 form: one field list drives both layouts --------------------
+  // Section headings live here only, so renaming them is a one-line change.
+  const SECTION_TITLES = {now:'Activity',who:'Who they are',want:'What they want'};
+  const FIELDS = [
+    {id:'online',label:'Online',kind:'seg',domain:'activity',section:'now',options:[['now','On'],['10','10m'],['30','30m'],['60','1h']]},
+    {id:'chat',label:'Chat History',kind:'seg',domain:'chat',section:'now',options:[['with','Yes'],['without','No']],info:'Whether you’ve chatted with them before. If Cruise Control can’t tell, the profile follows “When details are missing” in Settings. Messages are never read.'},
+    {id:'visiting',label:'Visiting',kind:'seg',domain:'visiting',section:'now',options:[['yes','Yes'],['no','No']]},
+    {id:'ptype',label:'Profile type',kind:'multi',domain:'ptype',section:'who'},
+    {id:'photo',label:'Has photo',kind:'seg',domain:'photo',section:'who',options:[['yes','Yes'],['no','No']]},
+    {id:'age',label:'Age',kind:'range',key:'age',section:'who'},
+    {id:'height',label:'Height',kind:'range',key:'height',section:'who'},
+    {id:'weight',label:'Weight',kind:'range',key:'weight',section:'who'},
+    {id:'endowment',label:'Endowment',kind:'range',key:'endowment',section:'who'},
+    {id:'body',label:'Body type',kind:'multi',domain:'body',section:'who'},
+    {id:'position',label:'Role / position',kind:'multi',domain:'position',section:'who'},
+    {id:'location',label:'Host / travel',kind:'multi',domain:'attr:location',section:'want'},
+    {id:'lookingfor',label:'Looking for',kind:'multi',domain:'attr:lookingfor',section:'want'},
+    {id:'into',label:'Into',kind:'multi',domain:'attr:into',section:'want'},
+    {id:'expression',label:'Expression',kind:'rule',domain:'attr:expression',section:'want'},
+    {id:'comfort',label:'Comfort levels',kind:'rule',domain:'comfort',section:'want'},
+    {id:'fetishes',label:'Fetishes',kind:'rule',domain:'attr:fetishes',section:'want'},
+    {id:'kinks',label:'Kinks',kind:'rule',domain:'attr:kinks',section:'want'},
+    {id:'interaction',label:'Interaction',kind:'rule',domain:'attr:interaction',section:'want'}
+  ];
+  const fieldById = new Map(FIELDS.map(f => [f.id,f]));
+  // Form Builder (a test layout): the user picks which fields show. Shared by all three tabs.
+  const FORM = 'sniffies-comfort-filter.form-builder.v1';
+  const STARTER_FIELDS = ['online','location','photo','ptype','chat','position','age'];
+  const sanitizeForm = value => ({on:value?.on === true,fields:Array.isArray(value?.fields) ? [...new Set(value.fields.filter(id => fieldById.has(id)))] : [...STARTER_FIELDS]});
+  let form = sanitizeForm(null);
+  try { form = sanitizeForm(JSON.parse(store.getItem(FORM))); } catch {}
+  function saveForm(next) { form = sanitizeForm(next); try { store.setItem(FORM,JSON.stringify(form)); } catch {} renderForm(); }
+  const rangeActive = (field,cfg = activeFormConfig()) => cfg[field.key]?.some(v => v !== null);
+  function fieldHasValue(field) {
+    if (field.kind === 'range') return [config,preferenceRanges.top,preferenceRanges.bottom].some(c => rangeActive(field,c));
+    return Object.values(ruleGroups).some(rules => rules.some(r => r.attribute.startsWith(field.domain+':')));
   }
-  // Builders (Comfort levels, Expression, Fetishes, Kinks, Interaction): the same
-  // Has / Doesn't have + option + "+" pattern as Comfort levels, with a search box
-  // and the option list grouped by Sniffies' categories (Body, Clothing, ...).
-  function buildBuilder(container) {
-    const domain = container.dataset.builder, label = container.dataset.label;
-    const withSearch = domain !== 'comfort';
-    container.innerHTML = `${withSearch ? `<input type="search" class="search" placeholder="Search ${label.toLowerCase()}…" aria-label="Search ${label}">` : ''}<div class="builder"><select class="condition" aria-label="${label} condition"><option value="has">Has</option><option value="not">Doesn’t have</option></select><select class="option" aria-label="${label} option"></select><button type="button" class="add" aria-label="Add ${label} rule">${UI_ICONS.add}</button></div><p class="hint status" role="status" aria-live="polite"></p><div class="rule-list"></div>`;
-    const search = container.querySelector('.search'), select = container.querySelector('.option'), status = container.querySelector('.status');
-    search?.addEventListener('input',() => fillBuilderOptions(container));
-    search?.addEventListener('keydown',event => { if (event.key === 'Enter') { event.preventDefault(); container.querySelector('.add').click(); } });
-    container.querySelector('.add').addEventListener('click',() => {
-      const value = select.value, condition = container.querySelector('.condition').value;
-      if (!value) { status.textContent = 'Pick an option first.'; return; }
-      const attribute = ruleAttribute(domain,value);
-      const next = structuredClone(ruleGroups), rules = next[activeRuleGroup];
-      if (rules.some(r => r.attribute === attribute && r.condition === condition)) { status.textContent = 'Already added.'; return; }
-      // Has and Doesn't have for the same option can't both apply; keep the newest.
-      next[activeRuleGroup] = rules.filter(r => r.attribute !== attribute);
-      next[activeRuleGroup].push({condition,attribute});
-      status.textContent = '';
-      if (search) search.value = '';
+  const fieldActive = field => field.kind === 'range' ? rangeActive(field) : domainRules(field.domain).length > 0;
+  // Removing a field clears it in every tab, so a hidden field never filters.
+  function clearField(field) {
+    if (field.kind === 'range') {
+      config = {...config,[field.key]:[null,null]};
+      try { store.setItem(SETTINGS,JSON.stringify(config)); } catch {}
+      const next = structuredClone(preferenceRanges); for (const g of ['top','bottom']) next[g][field.key] = [null,null];
+      savePreferenceRanges(next);
+    } else {
+      const next = structuredClone(ruleGroups);
+      for (const g of Object.keys(next)) next[g] = next[g].filter(r => !r.attribute.startsWith(field.domain+':'));
       saveRuleGroups(next);
+    }
+  }
+  const visibleFields = () => form.on ? form.fields.map(id => fieldById.get(id)) : FIELDS;
+  function rangeLabel(key) {
+    const imperial = displayedUnits === 'imperial';
+    return {age:'Age',height:imperial ? 'Height · ft/in' : 'Height · cm',weight:imperial ? 'Weight · lb' : 'Weight · kg',endowment:imperial ? 'Endowment · in' : 'Endowment · cm'}[key];
+  }
+  function fieldHTML(field) {
+    const remove = form.on ? `<button type="button" class="field-remove" data-remove-field="${field.id}" aria-label="Remove ${field.label}" title="Remove">${UI_ICONS.close}</button>` : '';
+    const info = field.info ? `<button type="button" class="info" data-info="${field.id}" aria-label="About ${field.label}" aria-expanded="false" aria-controls="info-${field.id}">${UI_ICONS.help}<span>Info</span></button>` : '';
+    let body;
+    if (field.kind === 'seg') {
+      // Form Builder has no "Any": removing the field (or tapping the chosen value again) means any.
+      const options = form.on ? field.options : [['any','Any'],...field.options];
+      body = `<div class="seg" role="radiogroup" aria-labelledby="label-${field.id}" data-seg="${field.domain}">${options.map(([v,l]) => `<button type="button" role="radio" aria-checked="false" data-value="${v}">${l}</button>`).join('')}</div>`;
+    } else if (field.kind === 'range') {
+      const key = field.key;
+      body = `<div class="pair">${key === 'height' ? `<select id="${key}-min" aria-label="Minimum height"></select><span>to</span><select id="${key}-max" aria-label="Maximum height"></select>` : `<input id="${key}-min" type="text" inputmode="decimal" placeholder="Min" aria-label="Minimum ${key}"><span>to</span><input id="${key}-max" type="text" inputmode="decimal" placeholder="Max" aria-label="Maximum ${key}">`}</div>`;
+    } else body = `<div data-builder="${field.domain}" data-kind="${field.kind}" data-label="${field.label}"></div>`;
+    const label = field.kind === 'range' ? `<span class="field-label" id="label-${field.id}" data-range-label="${field.key}">${rangeLabel(field.key)}</span>` : `<span class="field-label" id="label-${field.id}">${field.label}</span>`;
+    return `<div class="field" data-field="${field.id}"><div class="field-head">${label}${info}${remove}</div>${field.info ? `<p class="hint info-text" id="info-${field.id}" hidden>${field.info}</p>` : ''}${body}</div>`;
+  }
+  let formSignature = '';
+  function renderForm() {
+    if (!shadow) return;
+    const container = shadow.getElementById('form');
+    const signature = JSON.stringify([form.on,form.on ? form.fields : 0]);
+    if (signature !== formSignature) {
+      const closed = new Set([...container.querySelectorAll('details[data-section]:not([open])')].map(d => d.dataset.section));
+      formSignature = signature;
+      shadow.getElementById('builder-bar').hidden = !form.on;
+      if (form.on) container.innerHTML = form.fields.length ? visibleFields().map(fieldHTML).join('') : '<p class="hint">No filters yet. Add one above.</p>';
+      else container.innerHTML = Object.entries(SECTION_TITLES).map(([id,title]) => `<details class="fold section-fold" data-section="${id}"${closed.has(id) ? '' : ' open'}><summary><span class="section-name">${title}</span><span class="badge" data-count="section:${id}" hidden></span></summary><div class="body">${FIELDS.filter(f => f.section === id).map(fieldHTML).join('')}</div></details>`).join('');
+      container.classList.toggle('flat',form.on);
+      wireForm(container);
+      fillForm(activeFormConfig());
+      for (const b of shadow.querySelectorAll('#form-builder [data-value]')) b.setAttribute('aria-checked',String((b.dataset.value === 'yes') === form.on));
+    }
+    renderRuleBuilder();
+  }
+  let rangeTimer = 0;
+  function wireForm(container) {
+    for (const seg of container.querySelectorAll('[data-seg]')) {
+      seg.addEventListener('click',event => {
+        const button = event.target.closest('button[data-value]'); if (!button) return;
+        const domain = seg.dataset.seg, value = button.dataset.value;
+        const current = domainRules(domain).find(r => r.condition === 'has')?.attribute.split(':')[1];
+        replaceCategoryRules(domain,value === 'any' || value === current ? [] : [value]);
+      });
+      seg.addEventListener('keydown',event => {
+        if (!['ArrowLeft','ArrowRight'].includes(event.key)) return;
+        const buttons = [...seg.querySelectorAll('button')], i = buttons.indexOf(shadow.activeElement);
+        if (i < 0) return;
+        event.preventDefault(); buttons[(i+(event.key === 'ArrowRight' ? 1 : -1)+buttons.length) % buttons.length].focus();
+      });
+    }
+    for (const b of container.querySelectorAll('[data-remove-field]')) b.addEventListener('click',() => {
+      const field = fieldById.get(b.dataset.removeField);
+      clearField(field); saveForm({...form,fields:form.fields.filter(id => id !== field.id)});
     });
+    for (const b of container.querySelectorAll('[data-info]')) b.addEventListener('click',() => {
+      const info = shadow.getElementById('info-'+b.dataset.info); info.hidden = !info.hidden; b.setAttribute('aria-expanded',String(!info.hidden));
+    });
+    // Ranges apply by themselves: shortly after typing stops, or at once on Enter / leaving the box.
+    for (const input of container.querySelectorAll('.pair input')) {
+      input.addEventListener('input',() => { clearTimeout(rangeTimer); rangeTimer = setTimeout(() => applyRanges(false),700); });
+      input.addEventListener('change',() => { clearTimeout(rangeTimer); applyRanges(true); });
+      input.addEventListener('keydown',event => { if (event.key === 'Enter') { clearTimeout(rangeTimer); applyRanges(true); } });
+    }
+    for (const select of container.querySelectorAll('.pair select')) select.addEventListener('change',() => applyRanges(true));
+    for (const container2 of container.querySelectorAll('[data-builder]')) renderBuilder(container2);
+  }
+  function applyRanges(showErrors) {
+    let draft;
+    try { draft = readForm(); } catch (error) { if (showErrors) showError(error.message); return false; }
+    showError('');
+    if (activeRuleGroup === 'filters') saveConfig(draft);
+    else { const next = structuredClone(preferenceRanges); for (const key of Object.keys(core.ranges)) next[activeRuleGroup][key] = draft[key]; savePreferenceRanges(next); }
+    renderRuleBuilder();
+    return true;
+  }
+  // Pickers: one combo box per field (type to filter, or pick from the list,
+  // grouped by Sniffies' sections such as Body or Clothing). Picking applies at
+  // once. Multi fields (Body type, Looking for...) toggle values; rule fields
+  // (Comfort levels, Fetishes...) add "Has" / "Doesn't have" with the chosen option.
+  let comboSeq = 0;
+  function buildBuilder(container) {
+    const domain = container.dataset.builder, label = container.dataset.label, multi = container.dataset.kind === 'multi', id = `combo-${++comboSeq}`;
+    container.innerHTML = `<div class="builder${multi ? ' single' : ''}">${multi ? '' : `<select class="condition" aria-label="${label} condition"><option value="has">Has</option><option value="not">Doesn’t have</option></select>`}<div class="combo"><input type="text" class="combo-input" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${id}" autocomplete="off" spellcheck="false" placeholder="${multi ? 'Any · tap to choose' : 'Type or pick…'}" aria-label="${label}"><button type="button" class="combo-toggle" tabindex="-1" aria-label="Show all ${label} options">${UI_ICONS.chevron}</button></div></div><div class="combo-list" id="${id}" role="listbox" aria-label="${label} options"${multi ? ' aria-multiselectable="true"' : ''} hidden></div><p class="status hint" role="status" aria-live="polite"></p><div class="rule-list" aria-label="${label} chosen"></div>`;
+    const input = container.querySelector('.combo-input'), list = container.querySelector('.combo-list'), status = container.querySelector('.status');
+    const state = {active:-1};
+    const items = () => [...list.querySelectorAll('[role="option"]')];
+    const setActive = i => {
+      const all = items();
+      for (const el of all) el.classList.remove('active');
+      if (!all.length || i < 0) { state.active = -1; input.removeAttribute('aria-activedescendant'); return; }
+      state.active = (i+all.length) % all.length;
+      all[state.active].classList.add('active');
+      input.setAttribute('aria-activedescendant',all[state.active].id);
+      all[state.active].scrollIntoView({block:'nearest'});
+    };
+    const open = () => { fillCombo(container); list.hidden = false; input.setAttribute('aria-expanded','true'); container.classList.add('open'); };
+    const close = () => { list.hidden = true; input.setAttribute('aria-expanded','false'); input.removeAttribute('aria-activedescendant'); state.active = -1; container.classList.remove('open'); };
+    const choose = value => {
+      const attribute = ruleAttribute(domain,value), next = structuredClone(ruleGroups), rules = next[activeRuleGroup];
+      if (multi) {
+        const on = rules.some(r => r.attribute === attribute && r.condition === 'has');
+        next[activeRuleGroup] = rules.filter(r => r.attribute !== attribute);
+        if (!on) next[activeRuleGroup].push({condition:'has',attribute});
+      } else {
+        const condition = container.querySelector('.condition').value;
+        // Has and Doesn't have for the same option can't both apply; keep the newest.
+        next[activeRuleGroup] = rules.filter(r => r.attribute !== attribute);
+        next[activeRuleGroup].push({condition,attribute});
+      }
+      status.textContent = ''; input.value = '';
+      saveRuleGroups(next);
+      if (multi) { open(); setActive(-1); } else close();
+      input.focus();
+    };
+    input.addEventListener('input',() => { open(); setActive(input.value.trim() ? 0 : -1); });
+    input.addEventListener('focus',() => open());
+    input.addEventListener('click',() => { if (list.hidden) open(); });
+    input.addEventListener('blur',() => setTimeout(() => { if (!container.contains(shadow.activeElement)) { close(); input.value = ''; status.textContent = ''; } },150));
+    input.addEventListener('keydown',event => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); if (list.hidden) open(); setActive(state.active+(event.key === 'ArrowDown' ? 1 : -1)); }
+      else if (event.key === 'Enter') {
+        event.preventDefault();
+        const pick = items()[state.active];
+        if (!list.hidden && pick) { choose(pick.dataset.value); return; }
+        // A typed exact name counts even if it was not picked in the list.
+        const typed = core.normalize(input.value), match = typed && domainOptions(domain).find(([,text]) => core.normalize(text) === typed);
+        if (match) choose(match[0]); else if (typed) status.textContent = 'Pick an option from the list.';
+      }
+      else if (event.key === 'Escape' && !list.hidden) { event.preventDefault(); event.stopPropagation(); close(); }
+    });
+    container.querySelector('.combo-toggle').addEventListener('click',() => { if (list.hidden) { input.focus(); open(); } else close(); });
+    // mousedown keeps focus in the input so blur does not close the list first.
+    list.addEventListener('mousedown',event => event.preventDefault());
+    list.addEventListener('click',event => { const el = event.target.closest('[role="option"]'); if (el) choose(el.dataset.value); });
+    container._close = close;
     container.dataset.built = '1';
   }
-  function fillBuilderOptions(container) {
-    const domain = container.dataset.builder, select = container.querySelector('.option');
-    const term = core.normalize(container.querySelector('.search')?.value || '');
-    const options = domainOptions(domain).filter(([,label,category]) => !term || core.normalize(label).includes(term) || core.normalize(category).includes(term));
-    const signature = term+'|'+options.map(([v]) => v).join('|');
-    if (select.dataset.signature === signature) return;
-    const previous = select.value;
-    select.replaceChildren();
-    if (!options.length) select.add(new Option(domainOptions(domain).length ? 'No match' : 'Appears after you open a few profiles',''));
+  function fillCombo(container) {
+    const domain = container.dataset.builder, list = container.querySelector('.combo-list'), input = container.querySelector('.combo-input');
+    const term = core.normalize(input.value || '');
+    const all = domainOptions(domain);
+    const picked = new Map(domainRules(domain).map(r => [r.attribute.slice(domain.length+1),r.condition]));
+    const options = all.filter(([,label,category]) => !term || core.normalize(label).includes(term) || core.normalize(category).includes(term));
+    list.replaceChildren();
+    if (!options.length) { const none = document.createElement('div'); none.className = 'combo-empty'; none.textContent = all.length ? 'No match' : 'Appears after you open a few profiles'; list.append(none); return; }
     const groups = new Map();
     for (const option of options) { const c = option[2]; if (!groups.has(c)) groups.set(c,[]); groups.get(c).push(option); }
     const hasCategories = [...groups.keys()].some(Boolean);
-    for (const [category,items] of [...groups].sort((a,b) => (a[0] ? 0 : 1)-(b[0] ? 0 : 1) || a[0].localeCompare(b[0]))) {
-      const parent = hasCategories ? Object.assign(document.createElement('optgroup'),{label:categoryName(category)}) : select;
-      for (const [value,label] of items) parent.append(new Option(label,value));
-      if (parent !== select) select.append(parent);
+    let n = 0;
+    for (const [category,entries] of [...groups].sort((a,b) => (a[0] ? 0 : 1)-(b[0] ? 0 : 1) || a[0].localeCompare(b[0]))) {
+      let parent = list;
+      if (hasCategories) {
+        parent = document.createElement('div'); parent.setAttribute('role','group');
+        const head = document.createElement('div'); head.className = 'combo-group'; head.textContent = categoryName(category); head.id = `${list.id}-g${n++}`;
+        parent.setAttribute('aria-labelledby',head.id); parent.append(head); list.append(parent);
+      }
+      for (const [value,label] of entries) {
+        const el = document.createElement('div'); el.setAttribute('role','option'); el.className = 'combo-option'; el.dataset.value = value; el.id = `${list.id}-o${n++}`; el.textContent = label;
+        const state = picked.get(value);
+        el.setAttribute('aria-selected',String(!!state));
+        if (state) el.classList.add(state === 'not' ? 'picked-not' : 'picked');
+        parent.append(el);
+      }
     }
-    if ([...select.options].some(o => o.value === previous)) select.value = previous;
-    select.dataset.signature = signature;
   }
   function renderBuilder(container) {
     if (!container.dataset.built) buildBuilder(container);
-    fillBuilderOptions(container);
+    if (!container.querySelector('.combo-list').hidden) fillCombo(container);
+    const multi = container.dataset.kind === 'multi', domain = container.dataset.builder;
     // Nothing seen yet for this list: show one short line instead of empty controls.
-    const empty = !domainOptions(container.dataset.builder).length;
-    for (const el of container.querySelectorAll('.search, .builder')) el.hidden = empty;
+    const empty = !domainOptions(domain).length;
+    for (const el of container.querySelectorAll('.builder')) el.hidden = empty;
     let note = container.querySelector('.empty-note');
     if (empty && !note) { note = document.createElement('p'); note.className = 'hint empty-note'; note.textContent = 'Appears after you open a few profiles.'; container.prepend(note); }
     if (note) note.hidden = !empty;
-    const list = container.querySelector('.rule-list'), domain = container.dataset.builder;
+    const list = container.querySelector('.rule-list');
     const rules = domainRules(domain);
-    const signature = rules.map(r => r.condition+r.attribute).join('|')+'|'+rules.map(ruleText).join('|');
+    const text = rule => multi ? (domainOptions(domain).find(([v]) => v === rule.attribute.slice(domain.length+1))?.[1] || rule.attribute.slice(domain.length+1)) : ruleText(rule);
+    const signature = rules.map(r => r.condition+r.attribute+text(r)).join('|');
     if (list.dataset.signature === signature) return;
     list.replaceChildren();
     for (const rule of rules) {
       const row = document.createElement('div'); row.className = 'rule-row';
-      const text = document.createElement('span'); text.textContent = ruleText(rule);
+      const label = document.createElement('span'); label.textContent = text(rule);
       if (rule.condition === 'not') row.classList.add('not');
-      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'rule-remove'; remove.innerHTML = UI_ICONS.close; remove.setAttribute('aria-label','Remove '+ruleText(rule));
+      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'rule-remove'; remove.innerHTML = UI_ICONS.close; remove.setAttribute('aria-label','Remove '+text(rule));
       remove.addEventListener('click',() => { const next = structuredClone(ruleGroups); next[activeRuleGroup] = next[activeRuleGroup].filter(r => !(r.attribute === rule.attribute && r.condition === rule.condition)); saveRuleGroups(next); });
-      row.append(text,remove); list.append(row);
+      row.append(label,remove); list.append(row);
     }
     list.dataset.signature = signature;
   }
@@ -1083,23 +1295,62 @@ const runCruiseControl = () => {
       const selected = button.dataset.ruleGroup === activeRuleGroup;
       button.setAttribute('aria-selected',String(selected)); button.tabIndex = selected ? 0 : -1;
     }
-    if (!shadow.getElementById('activity')) return;
-    const rules = ruleGroups[activeRuleGroup];
-    const activity = rules.find(rule => rule.condition === 'has' && rule.attribute.startsWith('activity:'))?.attribute.split(':')[1] || 'any';
-    const activitySelect = shadow.getElementById('activity');
-    // A rule saved by 1.6 or earlier as "Online now" stays selectable until changed.
-    const legacy = activitySelect.querySelector('option[value="now"]');
-    if (activity === 'now' && !legacy) activitySelect.add(new Option('Online now (saved earlier)','now'));
-    else if (activity !== 'now' && legacy) legacy.remove();
-    activitySelect.value = activity;
-    shadow.getElementById('chat').value = rules.find(rule => rule.condition === 'has' && rule.attribute.startsWith('chat:'))?.attribute.split(':')[1] || 'any';
-    for (const container of shadow.querySelectorAll('[data-chips]')) renderChips(container);
+    if (!shadow.getElementById('form')) return;
+    for (const seg of shadow.querySelectorAll('[data-seg]')) {
+      const current = domainRules(seg.dataset.seg).find(r => r.condition === 'has')?.attribute.split(':')[1] || 'any';
+      for (const b of seg.querySelectorAll('button')) { const on = String(b.dataset.value === current); if (b.getAttribute('aria-checked') !== on) b.setAttribute('aria-checked',on); }
+    }
     for (const container of shadow.querySelectorAll('[data-builder]')) renderBuilder(container);
+    for (const el of shadow.querySelectorAll('[data-field]')) el.classList.toggle('has-value',fieldActive(fieldById.get(el.dataset.field)));
     for (const badge of shadow.querySelectorAll('[data-count]')) {
-      const n = badge.dataset.count === 'ranges' ? Object.keys(core.ranges).filter(k => activeFormConfig()[k].some(v => v !== null)).length : domainRules(badge.dataset.count).length;
-      badge.textContent = n ? String(n) : ''; badge.hidden = !n;
+      const section = badge.dataset.count.slice(8);
+      const n = FIELDS.filter(f => f.section === section && fieldActive(f)).length;
+      const text = n ? String(n) : '';
+      if (badge.textContent !== text) badge.textContent = text;
+      badge.hidden = !n;
     }
     renderModeHint();
+    renderAddField();
+  }
+  // Form Builder's "Add a filter" combo box: lists the fields not on the form.
+  function renderAddField() {
+    const list = shadow.getElementById('add-field-list');
+    if (!list || list.hidden) return;
+    const input = shadow.getElementById('add-field'), term = core.normalize(input.value || '');
+    const available = FIELDS.filter(f => !form.fields.includes(f.id) && (!term || core.normalize(f.label).includes(term)));
+    list.replaceChildren();
+    if (!available.length) { const none = document.createElement('div'); none.className = 'combo-empty'; none.textContent = term ? 'No match' : 'Every filter is on the form'; list.append(none); return; }
+    for (const [section,title] of Object.entries(SECTION_TITLES)) {
+      const entries = available.filter(f => f.section === section);
+      if (!entries.length) continue;
+      const group = document.createElement('div'); group.setAttribute('role','group');
+      const head = document.createElement('div'); head.className = 'combo-group'; head.textContent = title; head.id = `add-g-${section}`;
+      group.setAttribute('aria-labelledby',head.id); group.append(head);
+      for (const f of entries) { const el = document.createElement('div'); el.setAttribute('role','option'); el.className = 'combo-option'; el.id = `add-o-${f.id}`; el.dataset.field = f.id; el.textContent = f.label; el.setAttribute('aria-selected','false'); group.append(el); }
+      list.append(group);
+    }
+  }
+  function wireAddField() {
+    const input = shadow.getElementById('add-field'), list = shadow.getElementById('add-field-list');
+    let active = -1;
+    const items = () => [...list.querySelectorAll('[role="option"]')];
+    const setActive = i => { const all = items(); all.forEach(el => el.classList.remove('active')); if (!all.length || i < 0) { active = -1; input.removeAttribute('aria-activedescendant'); return; } active = (i+all.length) % all.length; all[active].classList.add('active'); input.setAttribute('aria-activedescendant',all[active].id); all[active].scrollIntoView({block:'nearest'}); };
+    const open = () => { list.hidden = false; input.setAttribute('aria-expanded','true'); renderAddField(); };
+    const close = () => { list.hidden = true; input.setAttribute('aria-expanded','false'); active = -1; };
+    // Add as many as wanted: the list stays open after each pick.
+    const add = id => { input.value = ''; saveForm({...form,fields:[...form.fields,id]}); open(); setActive(-1); input.focus(); };
+    input.addEventListener('focus',open);
+    input.addEventListener('click',() => { if (list.hidden) open(); });
+    input.addEventListener('input',() => { open(); setActive(input.value.trim() ? 0 : -1); });
+    input.addEventListener('blur',() => setTimeout(() => { if (shadow.activeElement !== input) { close(); input.value = ''; } },150));
+    input.addEventListener('keydown',event => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); if (list.hidden) open(); setActive(active+(event.key === 'ArrowDown' ? 1 : -1)); }
+      else if (event.key === 'Enter') { event.preventDefault(); const pick = items()[active] || (input.value.trim() && items()[0]); if (pick) add(pick.dataset.field); }
+      else if (event.key === 'Escape' && !list.hidden) { event.preventDefault(); event.stopPropagation(); close(); }
+    });
+    shadow.getElementById('add-field-toggle').addEventListener('click',() => { if (list.hidden) { input.focus(); open(); } else close(); });
+    list.addEventListener('mousedown',event => event.preventDefault());
+    list.addEventListener('click',event => { const el = event.target.closest('[role="option"]'); if (el) add(el.dataset.field); });
   }
   function replaceCategoryRules(domain,values) {
     const next = structuredClone(ruleGroups);
@@ -1291,7 +1542,9 @@ const runCruiseControl = () => {
   }
   // Field names seen on opened profiles (titles and test ids only, never values or names),
   // shown under Technical status so the live Sniffies layout can be checked.
-  const fieldDiagnostics = {rowTitles:new Map(),statIds:new Map(),markerTokens:new Map()};
+  const fieldDiagnostics = {rowTitles:new Map(),statIds:new Map(),markerTokens:new Map(),pinIcons:new Map()};
+  // Once a pin icon has been seen this session, pins without it count as "no" instead of unknown.
+  const pinProof = {visiting:false,ptype:false,photo:false};
   function noteSeen(map,key) {
     key = String(key).slice(0,60);
     if (!key || /[0-9a-f]{12,}/i.test(key)) return; // skip anything that looks like an id
@@ -1452,14 +1705,37 @@ const runCruiseControl = () => {
       else iconPositions.set(marker.id,position);
     }
     // CC-010: chat history from marker class names, only when a class names it.
-    const domChat = new Map();
+    // 2.2: the same pass reads the pin's icons (globe, mask, check, host) and photo.
+    const domChat = new Map(), domPin = new Map();
     for (const marker of mapMarkers) {
-      const tokens = new Set(marker.classList);
+      const tokens = new Set(marker.classList), icons = new Set();
       let n = 0;
       for (const el of marker.querySelectorAll('[class]')) { if (n++ > 40) break; for (const t of el.classList) tokens.add(t); }
+      n = 0;
+      for (const el of marker.querySelectorAll('img,use,[data-testid],[aria-label],[alt],[title],mat-icon')) {
+        if (n++ > 40) break;
+        for (const attr of ['data-testid','aria-label','alt','title']) { const v = el.getAttribute(attr); if (v) icons.add(v.toLowerCase().slice(0,40)); }
+        const src = el.getAttribute('src') || el.getAttribute('href') || el.getAttribute('xlink:href');
+        if (src && !src.startsWith('data:')) { const file = src.split(/[?#]/)[0].split('/').pop(); if (file) icons.add(file.toLowerCase().slice(0,40)); }
+        if (el.tagName === 'MAT-ICON' && el.textContent.trim().length < 30) icons.add(el.textContent.trim().toLowerCase());
+      }
       for (const t of tokens) if (!t.startsWith('scf-')) noteSeen(fieldDiagnostics.markerTokens,t);
+      for (const t of icons) noteSeen(fieldDiagnostics.pinIcons,t);
       const status = core.chatStatusFromTokens(tokens);
       if (status !== 'unknown') domChat.set(marker.id,status);
+      const signals = core.pinSignals([...tokens,...icons]);
+      const photo = [...marker.querySelectorAll('img')].some(img => { const src = img.currentSrc || img.src || ''; const w = img.getBoundingClientRect().width || img.width; return /^https?:/.test(src) && !/\.svg(\?|$)/i.test(src) && !core.pinSignals([src.split('/').pop()]).noPhoto && w >= 20; })
+        || [marker,...marker.querySelectorAll('[style*="background"]')].some(el => /url\(["']?https?:/.test(el.style?.backgroundImage || ''));
+      const rendered = marker.childElementCount > 0;
+      if (signals.visiting) pinProof.visiting = true;
+      if (signals.anonymous || signals.verified) pinProof.ptype = true;
+      if (photo) pinProof.photo = true;
+      const pin = {};
+      if (signals.visiting) pin.visiting = true; else if (rendered && pinProof.visiting) pin.visiting = false;
+      if (signals.anonymous) pin.ptype = 'anonymous'; else if (signals.verified) pin.ptype = 'verified'; else if (rendered && pinProof.ptype) pin.ptype = 'registered';
+      if (photo && !signals.noPhoto) pin.photo = true; else if (signals.noPhoto || (rendered && pinProof.photo)) pin.photo = false;
+      if (signals.host || signals.travel) pin.location = [...(signals.host ? ['host'] : []),...(signals.travel ? ['travel'] : [])];
+      if (Object.keys(pin).length) domPin.set(marker.id,{...domPin.get(marker.id),...pin});
     }
     const verifiedIds = new Set([...networkIds,...mapMarkers.map(marker => marker.id).filter(core.validId)]);
     const routeId = core.routeProfileId(location.pathname); if (routeId) verifiedIds.add(routeId);
@@ -1471,6 +1747,11 @@ const runCruiseControl = () => {
       const values = {...known.get(id)?.values};
       if (iconPositions.get(id)) values.position = iconPositions.get(id);
       if (values.chat !== 'present' && values.chat !== 'absent' && domChat.has(id)) values.chat = domChat.get(id);
+      const pin = domPin.get(id);
+      if (pin) {
+        for (const key of ['visiting','ptype','photo']) if (values[key] == null && pin[key] !== undefined) values[key] = pin[key];
+        if (values.attr_location == null && pin.location) values.attr_location = pin.location;
+      }
       if (!results.has(id)) {
         const legacy = core.evaluate(values,config,now);
         const filtered = core.evaluateRuleSet(values,ruleGroups.filters,now,config.missing);
@@ -1530,7 +1811,9 @@ const runCruiseControl = () => {
       setPreference(profile,preference);
     }
     // Opening a profile can supply missing details. Learn them for the map without covering the profile with an alert.
-    updateUI({hidden:hiddenIds.size,checked:checkedIds.size,unknown:seenIds.size-checkedIds.size,pinCount,cardCount,loadedCount,mismatchHidden,missingHidden,chatCounts,profileCount:profileRecords.filter(r => r.id).length});
+    let pinCounts = {visiting:0,ptype:0,photo:0};
+    for (const id of seenIds) { const v = {...known.get(id)?.values,...domPin.get(id)}; for (const k of Object.keys(pinCounts)) if (v[k] != null) pinCounts[k]++; }
+    updateUI({pinCounts,shown:seenIds.size-hiddenIds.size,hidden:hiddenIds.size,checked:checkedIds.size,unknown:seenIds.size-checkedIds.size,pinCount,cardCount,loadedCount,mismatchHidden,missingHidden,chatCounts,profileCount:profileRecords.filter(r => r.id).length});
     scheduleClock();
   }
   function setEnabled(value) {
@@ -1547,48 +1830,43 @@ const runCruiseControl = () => {
     const error = shadow.getElementById('error'); error.textContent = message; error.hidden = !message;
   }
   function readForm() {
-    const draft = core.defaults();
-    draft.comfort = {};
-    draft.bodies = []; draft.positions = []; draft.activity = 'any';
-    draft.units = displayedUnits;
+    // Fields not on the form (Form Builder) keep their saved values.
+    const base = activeFormConfig();
+    const draft = {...core.defaults(),comfort:{},bodies:[],positions:[],activity:'any',units:displayedUnits,missing:config.missing};
     for (const key of Object.keys(core.ranges)) {
+      const els = ['min','max'].map(side => shadow.getElementById(`${key}-${side}`));
+      if (els.some(el => !el)) { draft[key] = base[key]; continue; }
       try {
-        const inputs = ['min','max'].map(side => shadow.getElementById(`${key}-${side}`).value);
+        const inputs = els.map(el => el.value);
         const exact = inputs.map(value => core.toCanonical(key,value,displayedUnits,false));
         if (exact[0] !== null && exact[1] !== null && exact[0] > exact[1]) throw new Error('Minimum cannot exceed maximum.');
         draft[key] = inputs.map(value => core.toCanonical(key,value,displayedUnits));
         if (draft[key][0] !== null && draft[key][1] !== null && draft[key][0] > draft[key][1]) throw new Error('Minimum cannot exceed maximum.');
       } catch (error) { throw new Error(key[0].toUpperCase()+key.slice(1)+': '+error.message); }
     }
-    draft.missing = shadow.getElementById('missing').value;
     return draft;
   }
   function fillForm(draft = config) {
+    if (!shadow) return;
     displayedUnits = draft.units;
     shadow.getElementById('units').value = displayedUnits;
-    if (shadow.getElementById('height-min')?.tagName === 'SELECT') {
-      for (const [index,side] of ['min','max'].entries()) {
-        const select = shadow.getElementById(`height-${side}`);
-        select.replaceChildren(new Option(side === 'min' ? 'No minimum' : 'No maximum',''));
-        const values = displayedUnits === 'imperial'
-          ? Array.from({length:85},(_,i) => { const inches=i+24; return `${Math.floor(inches/12)}'${inches%12}"`; })
-          : Array.from({length:216},(_,i) => String(i+60));
-        for (const value of values) {
-          select.add(new Option(displayedUnits === 'imperial' ? value : `${value} cm`,value));
-        }
-        if (draft.height[index] !== null) {
-          const inches = Math.round(draft.height[index]/2.54);
-          select.value = displayedUnits === 'imperial' ? `${Math.floor(inches/12)}'${inches%12}"` : String(draft.height[index]);
-        }
+    for (const [index,side] of ['min','max'].entries()) {
+      const select = shadow.getElementById(`height-${side}`);
+      if (select?.tagName !== 'SELECT') continue;
+      select.replaceChildren(new Option(side === 'min' ? 'No min' : 'No max',''));
+      const values = displayedUnits === 'imperial'
+        ? Array.from({length:85},(_,i) => { const inches=i+24; return `${Math.floor(inches/12)}'${inches%12}"`; })
+        : Array.from({length:216},(_,i) => String(i+60));
+      for (const value of values) select.add(new Option(displayedUnits === 'imperial' ? value : `${value} cm`,value));
+      if (draft.height[index] !== null) {
+        const inches = Math.round(draft.height[index]/2.54);
+        select.value = displayedUnits === 'imperial' ? `${Math.floor(inches/12)}'${inches%12}"` : String(draft.height[index]);
       }
     }
     for (const key of Object.keys(core.ranges)) {
-      for (const [index,side] of ['min','max'].entries()) shadow.getElementById(`${key}-${side}`).value = core.displayValue(key,draft[key][index],displayedUnits);
+      for (const [index,side] of ['min','max'].entries()) { const el = shadow.getElementById(`${key}-${side}`); if (el) el.value = core.displayValue(key,draft[key][index],displayedUnits); }
     }
-    const imperial = displayedUnits === 'imperial';
-    shadow.getElementById('height-label').textContent = imperial ? 'Height · feet / inches' : 'Height · centimeters';
-    shadow.getElementById('weight-label').textContent = imperial ? 'Weight · lb' : 'Weight · kg';
-    shadow.getElementById('endowment-label').textContent = imperial ? 'Endowment · inches' : 'Endowment · cm';
+    for (const el of shadow.querySelectorAll('[data-range-label]')) el.textContent = rangeLabel(el.dataset.rangeLabel);
     shadow.getElementById('missing').value = draft.missing;
   }
   function mount() {
@@ -1625,15 +1903,21 @@ const runCruiseControl = () => {
         .favorites{margin-top:6px;border-radius:12px;background:var(--card);padding:0 11px}.favorites summary{cursor:pointer;min-height:36px;display:flex;align-items:center;font-weight:650;list-style:none}.favorites summary::-webkit-details-marker{display:none}.favorites summary::after{content:"";margin-left:auto;width:7px;height:7px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg) translateY(-2px)}.favorites[open] summary::after{transform:rotate(-135deg) translateY(-2px)}.favorite-row{padding:6px 0}.favorite-row .actions{margin-top:5px;flex-wrap:wrap}
         .actions{display:flex;gap:7px}.secondary{flex:1;min-height:34px;border:0;border-radius:9px;padding:6px 10px;background:var(--input);color:var(--text);text-decoration:none;text-align:center;font-size:12px;font-weight:600}
         .tabs{display:flex;gap:3px;margin-top:10px;padding:3px;border-radius:12px;background:var(--card)}.tabs button{flex:1 1 auto;min-width:0;height:32px;padding:0 6px;border:0;border-radius:9px;background:transparent;color:var(--muted);font-size:11.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tabs button[aria-selected="true"]{background:var(--elev);color:#fff;box-shadow:0 1px 0 rgba(255,255,255,.07) inset,0 2px 6px #0007}
-        #mode-hint{margin:7px 2px 0;font-size:11.5px}.threshold{display:grid;grid-template-columns:auto 1fr 3em;gap:8px;align-items:center;margin:4px 2px 0;font-size:11.5px;color:var(--muted)}.threshold input{width:100%;accent-color:var(--cyan)}#threshold-value{color:var(--text);font-weight:700;text-align:right}
+        #mode-hint{margin:7px 2px 0;font-size:11.5px}#apply{flex:1}.threshold{display:grid;grid-template-columns:auto 1fr 3em;gap:8px;align-items:center;margin:4px 2px 0;font-size:11.5px;color:var(--muted)}.threshold input{width:100%;accent-color:var(--cyan)}#threshold-value{color:var(--text);font-weight:700;text-align:right}
         .section{margin-top:12px}.section-title{margin:0 0 6px;color:var(--text);font-weight:750;font-size:12px}.sub{margin:10px 0 5px;color:var(--muted);font-size:11px;font-weight:700}
         .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.field-label{display:flex;align-items:center;gap:5px;margin:0 0 4px;color:var(--muted);font-size:11px;font-weight:700}
-        .info{width:16px;height:16px;padding:0;border:0;border-radius:50%;background:var(--input);color:var(--muted);font-size:10px;font-weight:800;line-height:16px}
+        .info{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px 0 6px;border:1px solid var(--line);border-radius:11px;background:var(--elev);color:#d5dbe8;font-size:11px;font-weight:650}.info svg{width:13px;height:13px}.info:hover,.info[aria-expanded="true"]{color:#fff;border-color:#22d3ee88}
+        /* 2.2 layout: section headings flush left, field labels one step in. */
+        #form{margin-top:10px}details.fold.section-fold{margin-top:6px;background:transparent;border-radius:0}details.fold.section-fold>summary{padding:0;min-height:34px;font-size:13px;font-weight:800;color:var(--text);border-bottom:1px solid var(--line)}details.fold.section-fold>.body{padding:2px 0 8px 12px}
+        .field{padding:9px 0 3px}.field-head{display:flex;align-items:center;gap:6px;min-height:22px;margin:0 0 5px}.field-head .field-label{margin:0}.field.has-value>.field-head .field-label{color:var(--text)}.field-remove{margin-left:auto;display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--muted)}.field-remove:hover{background:var(--input);color:#fff}.field-remove svg{width:12px;height:12px}
+        #form.flat{padding-left:12px}#builder-bar{margin-top:10px}#builder-bar .hint{margin:5px 2px 0}
+        .seg{display:flex;gap:3px;padding:3px;border-radius:10px;background:var(--input)}.seg button{flex:1 1 0;min-width:0;height:30px;padding:0 6px;border:0;border-radius:8px;background:transparent;color:var(--muted);font-size:12px;font-weight:650}.seg button[aria-checked="true"]{background:var(--elev);color:#fff;box-shadow:0 0 0 1px var(--cyan) inset}#form-builder{margin-top:2px}
+        .builder.single{grid-template-columns:minmax(0,1fr)}.combo-option.active{background:var(--elev);color:#fff}.combo-option.picked::after,.combo-option.picked-not::after{float:right;font-weight:800}.combo-option.picked::after{content:"✓";color:var(--cyan)}.combo-option.picked-not::after{content:"✕";color:#f87171}
         select,input[type=text],input[type=search]{width:100%;min-height:38px;border:0;border-radius:9px;background:var(--input);color:var(--text);padding:7px 9px;font-size:14px}input::placeholder{color:#6b7891}select:focus,input:focus{outline:none;box-shadow:0 0 0 1px var(--line),0 0 0 3px #22d3ee33}
         details.fold{margin-top:8px;border-radius:12px;background:var(--card)}details.fold>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;min-height:40px;padding:0 11px;font-weight:750;font-size:12px}details.fold>summary::-webkit-details-marker{display:none}details.fold>summary::after{content:"";margin-left:auto;width:7px;height:7px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg) translateY(-2px)}details.fold[open]>summary::after{transform:rotate(-135deg) translateY(-2px)}details.fold>.body{padding:0 11px 11px}
         .badge{min-width:18px;height:18px;padding:0 6px;border-radius:9px;background:var(--elev);color:#fff;font-size:11px;font-weight:700;display:inline-grid;place-items:center}
         .chips{display:flex;flex-wrap:wrap;gap:5px}.chip{min-height:30px;padding:4px 10px;border:0;border-radius:15px;background:var(--input);color:#d5dbe8;font-size:12px;font-weight:600}.chip[aria-pressed="true"]{background:var(--elev);color:#fff;box-shadow:0 0 0 1px var(--cyan) inset}
-        .builder{display:grid;grid-template-columns:8em minmax(0,1fr) 38px;gap:6px;align-items:center}.search{margin-bottom:6px}.add{display:grid;place-items:center;width:38px;height:38px;padding:0;border:0;border-radius:9px;background:var(--input);color:var(--cyan)}.add svg{width:16px;height:16px}
+        .builder{display:grid;grid-template-columns:8.2em minmax(0,1fr);gap:6px;align-items:center}.combo{position:relative;min-width:0}.combo-input{padding-right:30px!important}.combo-toggle{position:absolute;right:2px;top:50%;transform:translateY(-50%);width:28px;height:30px;padding:0;border:0;background:transparent;color:var(--muted);display:grid;place-items:center}.combo-toggle svg{width:14px;height:14px}.combo-list{max-height:210px;overflow:auto;margin-top:6px;padding:4px;border-radius:10px;background:var(--input);box-shadow:0 0 0 1px var(--line)}.combo-group{padding:6px 8px 3px;color:var(--muted);font-size:10.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase}.combo-option{padding:8px 10px;border-radius:7px;font-size:13px;cursor:pointer}.combo-option:hover,.combo-option[aria-selected="true"]{background:var(--elev);color:#fff}.combo-empty{padding:8px 10px;color:var(--muted);font-size:12px}.add{display:grid;place-items:center;width:38px;height:38px;padding:0;border:0;border-radius:9px;background:var(--input);color:var(--cyan)}.add svg{width:16px;height:16px}
         .rule-list:empty{display:none}.rule-list{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}.rule-row{display:inline-flex;align-items:center;gap:2px;padding:2px 2px 2px 10px;border-radius:15px;background:var(--elev);font-size:12px;color:#fff}.rule-row.not{box-shadow:0 0 0 1px #f8717166 inset}.rule-remove{display:grid;place-items:center;width:26px;height:26px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted)}.rule-remove:hover{color:#fff}.rule-remove svg{width:12px;height:12px}
         fieldset{min-width:0;margin:10px 0 0;padding:0;border:0}legend{padding:0 0 4px;font-size:11px;font-weight:700;color:var(--muted)}.pair{display:grid;grid-template-columns:minmax(0,1fr) 16px minmax(0,1fr);align-items:center;gap:5px}.pair span{text-align:center;color:var(--muted)}
         .settings-row{margin-bottom:10px}.help h3{margin:13px 0 3px;font-size:13px}#settings-view,#help-view{padding-top:4px}
@@ -1647,30 +1931,15 @@ const runCruiseControl = () => {
         <div id="favorite-editor" hidden style="padding:16px;overflow:auto"><label class="field-label" for="friend-name">Name for this friend</label><input id="friend-name" type="text" maxlength="80" placeholder="e.g. Alex"><p id="friend-status" role="status" aria-live="polite"></p><div class="actions"><button id="save-friend" type="button">Save friend</button><button id="remove-friend" class="secondary" type="button" hidden>Remove</button></div></div>
         <div id="scroll"><div id="main-view">
           <section class="status" aria-label="Cruise Control status"><span id="status-dot" class="status-dot" aria-hidden="true"></span><div><p id="status" role="status" aria-live="polite"></p><p id="status-detail"></p></div></section>
-          <details class="favorites" id="favorites-section"><summary id="favorites-summary">Favorites · 0</summary><p class="hint">Saved on this device. Saved profiles stay listed even when their pin is hidden.</p><div id="favorites-list"></div><p id="favorites-status" class="hint" role="status" aria-live="polite"></p></details>
-          <div class="tabs" role="tablist" aria-label="Rule groups">${Object.entries(groupNames).map(([id,label]) => `<button type="button" role="tab" data-rule-group="${id}" aria-selected="${id === 'filters'}" title="${label}">${label}</button>`).join('')}</div>
-          <p id="mode-hint"></p>
+          <details class="favorites" id="favorites-section"><summary id="favorites-summary" title="Saved on this device. Saved profiles stay listed even when their pin is hidden.">Favorites · 0</summary><div id="favorites-list"></div><p id="favorites-status" class="hint" role="status" aria-live="polite"></p></details>
+          <div class="tabs" role="tablist" aria-label="Rule groups">${Object.entries(groupNames).map(([id,label]) => `<button type="button" role="tab" data-rule-group="${id}" aria-selected="${id === 'filters'}" title="${groupTitles[id]}">${label}</button>`).join('')}</div>
+          <p id="mode-hint" class="hint"></p>
           <div id="threshold-row" class="threshold" hidden><label for="threshold">Match above</label><input id="threshold" type="range" min="50" max="95" step="5" value="75"><output id="threshold-value" for="threshold">75%</output></div>
-          <div class="section row2"><div><label class="field-label" for="activity">Online status</label><select id="activity">${core.activityChoices.map(([id,label]) => `<option value="${id}">${label}</option>`).join('')}</select></div><div><label class="field-label" for="chat">Chat history <button type="button" id="chat-info-button" class="info" aria-label="About chat history" aria-expanded="false" aria-controls="chat-info">?</button></label><select id="chat">${core.chatChoices.map(([id,label]) => `<option value="${id}">${label}</option>`).join('')}</select></div></div>
-          <p id="chat-info" class="hint" hidden>If Cruise Control can’t tell, the profile follows “When details are missing” in Settings. Messages are never read.</p>
-          <details class="fold" id="ranges-section"><summary>Ranges <span class="badge" data-count="ranges" hidden></span></summary><div class="body"><p class="hint">Tap Apply filters to save ranges.</p>
-            ${range('age','Age · years')}${range('height','Height · ft/in or total inches')}${range('weight','Weight · lb')}${range('endowment','Endowment · inches')}
-          </div></details>
-          <div class="section"><p class="section-title">Body type</p><div class="chips" data-chips="body"></div></div>
-          <div class="section"><p class="section-title">Role / position</p><div class="chips" data-chips="position"></div></div>
-          <div class="section"><p class="section-title">Profile details</p>
-            <p class="sub">Location</p><div class="chips" data-chips="attr:location"></div>
-            <p class="sub">Looking for</p><div class="chips" data-chips="attr:lookingfor"></div>
-            <p class="sub">Into</p><div class="chips" data-chips="attr:into"></div>
-            <p class="sub">Expression</p><div data-builder="attr:expression" data-label="Expression"></div>
-          </div>
-          <div class="section"><p class="section-title">Comfort levels</p><div data-builder="comfort" data-label="Comfort level"></div></div>
-          <details class="fold" data-section="fetishes"><summary>Fetishes <span class="badge" data-count="attr:fetishes" hidden></span></summary><div class="body"><div data-builder="attr:fetishes" data-label="Fetishes"></div></div></details>
-          <details class="fold" data-section="kinks"><summary>Kinks <span class="badge" data-count="attr:kinks" hidden></span></summary><div class="body"><div data-builder="attr:kinks" data-label="Kinks"></div></div></details>
-          <details class="fold" data-section="interaction"><summary>Interaction <span class="badge" data-count="attr:interaction" hidden></span></summary><div class="body"><div data-builder="attr:interaction" data-label="Interaction"></div></div></details>
-        </div><div id="settings-view" hidden><div class="settings-row"><label class="field-label" for="units">Units</label><select id="units"><option value="imperial">Feet / inches · pounds</option><option value="metric">Centimeters · kilograms</option></select></div><div class="settings-row"><label class="field-label" for="missing">When details are missing</label><select id="missing"><option value="show">Keep profiles visible</option><option value="hide">Hide until required details arrive</option></select></div><button id="reset-position" type="button" class="secondary">Reset button position</button><details class="diagnostics"><summary>Technical status · v2.1.0</summary><pre id="diagnostics"></pre></details></div>
-        <div id="help-view" class="help" hidden><h3>What Cruise Control hides</h3><p>Filters hide profiles that do not match. The line under the status shows how many were hidden for a mismatch and how many are waiting for details.</p><h3>Top Match and Bottom Match</h3><p>Profiles matching more than the set share of a tab’s choices (75% unless you change the slider) get a ring: cyan for Top, violet for Bottom, both rings for both. On the map the ring sits just outside the photo, so Sniffies' own borders stay visible.</p><h3>Profile details</h3><p>Options come from profiles you’ve opened. Within a group, any selected option matches; every group you use must match. Fetishes and other long lists have a search box, and their options are grouped by Sniffies’ sections (such as Body or Clothing).</p><h3>Favorites</h3><p>The gradient star in a profile's corner is Cruise Control's own favorite. Sniffies' own favorite button is separate and unchanged.</p><h3>Privacy</h3><p>Cruise Control uses information already delivered to this browser. It makes no additional profile requests and uploads nothing.</p><h3>Moving the button</h3><p>Drag the floating Cruise Control button, or focus it and use Alt plus an arrow key.</p></div></div>
-        <div id="footer"><p id="error" role="alert" hidden></p><div class="actions"><button id="reset" type="button">Reset</button><button id="apply" type="button">Apply filters</button></div></div>
+          <div id="builder-bar" hidden><div class="combo add-field"><input id="add-field" type="text" class="combo-input" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="add-field-list" autocomplete="off" spellcheck="false" placeholder="Add a filter…" aria-label="Add a filter"><button type="button" id="add-field-toggle" class="combo-toggle" tabindex="-1" aria-label="Show filters you can add">${UI_ICONS.chevron}</button></div><div id="add-field-list" class="combo-list" role="listbox" aria-label="Filters you can add" hidden></div><p class="hint">Starter filters included—remove or add any field anytime.</p></div>
+          <div id="form"></div>
+        </div><div id="settings-view" hidden><div class="settings-row"><label class="field-label" for="units">Units</label><select id="units"><option value="imperial">Feet / inches · pounds</option><option value="metric">Centimeters · kilograms</option></select></div><div class="settings-row"><label class="field-label" for="missing">When details are missing</label><select id="missing"><option value="show">Keep profiles visible</option><option value="hide">Hide until required details arrive</option></select></div><div class="settings-row"><span class="field-label" id="form-builder-label">Form Builder</span><div class="seg" role="radiogroup" id="form-builder" aria-labelledby="form-builder-label"><button type="button" role="radio" data-value="no" aria-checked="true">No</button><button type="button" role="radio" data-value="yes" aria-checked="false">Yes</button></div><p class="hint">Yes: start from a few filters and add the ones you want. No: show every filter, in groups.</p></div><button id="reset-position" type="button" class="secondary">Reset button position</button><details class="diagnostics"><summary>Technical status · v2.2.0</summary><pre id="diagnostics"></pre></details></div>
+        <div id="help-view" class="help" hidden><h3>Shown and filtered</h3><p>The number on the floating button is how many profiles are still showing. In the panel, “filtered” counts the profiles Cruise Control hid: either they didn’t match a filter, or details a filter needs are missing (when Settings says to hide those).</p><h3>Filters apply right away</h3><p>Every choice applies as you make it. Typed ranges apply a moment after you stop typing. Reset clears all tabs.</p><h3>Top Match and Bottom Match</h3><p>Profiles matching more than the set share of a tab’s choices (75% unless you change the slider) get a ring: cyan for Top, violet for Bottom, both rings for both. On the map the ring sits just outside the photo, so Sniffies' own borders stay visible.</p><h3>Choosing options</h3><p>Options come from profiles you’ve opened. Within a field, any chosen option matches; every field you use must match. Long lists are grouped by Sniffies’ sections (such as Body or Clothing); type to narrow them.</p><h3>Visiting, profile type and photo</h3><p>Read from the map pin: a globe marks a visitor, a mask an anonymous profile, a check a verified one. A pin with no picture counts as no photo. These are new; if they look wrong, send the lines under Technical status.</p><h3>Form Builder</h3><p>Settings → Form Builder shows only the filters you add. Removing a filter clears it.</p><h3>Favorites</h3><p>Saved on this device. Saved profiles stay listed even when their pin is hidden. The gradient star in a profile's corner is Cruise Control's own favorite; Sniffies' own favorite button is separate and unchanged.</p><h3>Privacy</h3><p>Cruise Control uses information already delivered to this browser. It makes no additional profile requests and uploads nothing. Messages are never read.</p><h3>Moving the button</h3><p>Drag the floating Cruise Control button, or focus it and use Alt plus an arrow key.</p></div></div>
+        <div id="footer"><p id="error" role="alert" hidden></p><div class="actions"><button id="reset" type="button">Reset</button><button id="apply" type="button">Done</button></div></div>
       </section><button id="chip" title="Drag to move; tap to open Cruise Control" type="button" aria-label="Open Cruise Control" aria-expanded="false" aria-controls="panel"><img src="${CC_ICONS.filter}" alt="" draggable="false"><span id="chip-count" hidden>0</span></button>`;
     document.documentElement.append(host);
     const positionControls = enableMovingButton();
@@ -1712,26 +1981,24 @@ const runCruiseControl = () => {
       if (editingFriend && writeFavorites(favorites.filter(item => item.id !== editingFriend),shadow.getElementById('friend-status'))) { scan(); showPanel(false); }
     });
     shadow.getElementById('friend-name').addEventListener('keydown',event => { if (event.key === 'Enter') { event.preventDefault(); shadow.getElementById('save-friend').click(); } });
-    for (const type of ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','click','dblclick']) host.addEventListener(type,event => event.stopPropagation());
+    // Keyboard events too, so Sniffies' own shortcuts never see (or swallow) typing in the panel.
+    for (const type of ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','click','dblclick','keydown','keyup','keypress','input','beforeinput']) host.addEventListener(type,event => event.stopPropagation());
     shadow.getElementById('chip').addEventListener('click',() => { returnFocus = null; showPanel(editingFriend ? true : !panelOpen); });
     shadow.getElementById('close').addEventListener('click',() => showPanel(false));
     shadow.getElementById('toggle').addEventListener('click',() => setEnabled(!enabled));
     shadow.getElementById('settings-button').addEventListener('click',() => showView(shadow.getElementById('settings-view').hidden ? 'settings' : 'main'));
     shadow.getElementById('help-button').addEventListener('click',() => showView(shadow.getElementById('help-view').hidden ? 'help' : 'main'));
     for (const tab of shadow.querySelectorAll('[data-rule-group]')) tab.addEventListener('click',() => { activeRuleGroup = tab.dataset.ruleGroup; renderRuleBuilder(); fillForm(activeFormConfig()); });
-    shadow.getElementById('activity').addEventListener('change',event => replaceCategoryRules('activity',event.target.value === 'any' ? [] : [event.target.value]));
-    shadow.getElementById('chat').addEventListener('change',event => replaceCategoryRules('chat',event.target.value === 'any' ? [] : [event.target.value]));
-    shadow.getElementById('chat-info-button').addEventListener('click',event => { const info = shadow.getElementById('chat-info'); info.hidden = !info.hidden; event.currentTarget.setAttribute('aria-expanded',String(!info.hidden)); });
     shadow.getElementById('threshold').addEventListener('input',event => { if (activeRuleGroup !== 'filters') saveThreshold(activeRuleGroup,Number(event.target.value)); });
-    shadow.getElementById('apply').addEventListener('click',() => {
-      try {
-        const draft = readForm();
-        if (activeRuleGroup === 'filters') saveConfig(draft);
-        else { const next=structuredClone(preferenceRanges); for (const key of Object.keys(core.ranges)) next[activeRuleGroup][key]=draft[key]; savePreferenceRanges(next); }
-        showError(''); showPanel(false);
-      } catch (error) { showError(error.message); }
+    shadow.getElementById('apply').addEventListener('click',() => { clearTimeout(rangeTimer); if (applyRanges(true)) showPanel(false); });
+    for (const b of shadow.querySelectorAll('#form-builder [data-value]')) b.addEventListener('click',() => {
+      const on = b.dataset.value === 'yes';
+      if (on === form.on) return;
+      // Fields that already hold a value stay on the form, so nothing filters out of sight.
+      saveForm(on ? {on,fields:[...form.fields,...FIELDS.filter(f => !form.fields.includes(f.id) && fieldHasValue(f)).map(f => f.id)]} : {...form,on});
     });
-    shadow.getElementById('reset').addEventListener('click',() => { activeRuleGroup='filters'; savePreferenceRanges(null); fillForm(withoutRuleFields(core.defaults())); saveRuleGroups({filters:[{condition:'not',attribute:'comfort:pnp'}],top:[],bottom:[]}); showError(''); });
+    wireAddField();
+    shadow.getElementById('reset').addEventListener('click',() => { activeRuleGroup='filters'; savePreferenceRanges(null); saveConfig({...withoutRuleFields(core.defaults()),units:config.units,missing:config.missing}); fillForm(config); saveRuleGroups({filters:[{condition:'not',attribute:'comfort:pnp'}],top:[],bottom:[]}); showError(''); });
     shadow.getElementById('units').addEventListener('change',event => {
       try {
         const unit = event.target.value, draft = readForm();
@@ -1746,27 +2013,28 @@ const runCruiseControl = () => {
     });
     shadow.getElementById('missing').addEventListener('change',event => saveConfig({...config,missing:event.target.value}));
     shadow.addEventListener('keydown',event => { if (event.key === 'Escape' && panelOpen) showPanel(false); });
-    fillForm();
+    if (form.on) form.fields = [...form.fields,...FIELDS.filter(f => !form.fields.includes(f.id) && fieldHasValue(f)).map(f => f.id)];
+    renderForm();
     renderFavorites();
-    renderRuleBuilder();
   }
-  function updateUI({hidden,checked,unknown,pinCount,cardCount,loadedCount,mismatchHidden,missingHidden,chatCounts,profileCount}) {
+  function updateUI({pinCounts,shown,hidden,checked,unknown,pinCount,cardCount,loadedCount,mismatchHidden,missingHidden,chatCounts,profileCount}) {
     const text = (id,value) => { const el = shadow.getElementById(id); if (el.textContent !== value) el.textContent = value; };
-    shadow.getElementById('chip').setAttribute('aria-label',enabled ? `Open Cruise Control; ${hidden} hidden` : 'Open Cruise Control; filtering paused');
+    shadow.getElementById('chip').setAttribute('aria-label',enabled ? `Open Cruise Control; ${shown} shown, ${hidden} filtered` : 'Open Cruise Control; filtering paused');
+    // The badge counts profiles still showing (capped so it stays a small dot).
     const chipCount = shadow.getElementById('chip-count');
-    text('chip-count',String(hidden)); chipCount.hidden = !enabled || hidden === 0;
+    text('chip-count',shown > 99 ? '99+' : String(shown)); chipCount.hidden = !enabled || shown+hidden === 0;
     const toggleIcon = enabled ? 'pause' : 'play';
     if (shadow.getElementById('toggle').dataset.icon !== toggleIcon) { shadow.getElementById('toggle').innerHTML = UI_ICONS[toggleIcon]; shadow.getElementById('toggle').dataset.icon = toggleIcon; }
     shadow.getElementById('toggle').setAttribute('aria-pressed',String(enabled));
     shadow.getElementById('toggle').setAttribute('aria-label',enabled ? 'Pause Cruise Control' : 'Resume Cruise Control');
     shadow.getElementById('status-dot').classList.toggle('paused',!enabled);
-    text('status',enabled ? `Cruise Control on · ${hidden} hidden` : 'Cruise Control paused · profiles restored');
+    text('status',enabled ? `${shown} shown · ${hidden} filtered` : 'Cruise Control paused · profiles restored');
     const detail = !enabled ? 'Filters and highlights are off.'
-      : checked+unknown ? `${mismatchHidden} mismatch${mismatchHidden === 1 ? '' : 'es'} · ${missingHidden} awaiting details · ${checked} checked`
+      : checked+unknown ? (hidden ? `Filtered: ${mismatchHidden} didn’t match${missingHidden ? ` · ${missingHidden} missing details` : ''}` : 'Nothing filtered right now.')
       : networkSeen ? 'Waiting for profiles on the map.' : 'Waiting for profile info. Refresh Sniffies once after installing.';
     text('status-detail',detail);
     const list = map => [...map.keys()].sort().join(', ') || 'none yet';
-    text('diagnostics',`Version: 2.1.0
+    text('diagnostics',`Version: 2.2.0
 Map pins found: ${pinCount}
 Photo cards found: ${cardCount}
 Profiles matched to loaded data: ${loadedCount}
@@ -1780,7 +2048,9 @@ Favorite controls: ${profileStars.size} for ${profileCount} open profile${profil
 Favorite icon (saved): ${CC_FAVORITE_ICONS.activeSource}
 Profile rows seen: ${list(fieldDiagnostics.rowTitles)}
 Profile stat ids seen: ${list(fieldDiagnostics.statIds)}
-Map marker classes seen: ${list(fieldDiagnostics.markerTokens)}`);
+Map marker classes seen: ${list(fieldDiagnostics.markerTokens)}
+Map pin icons seen: ${list(fieldDiagnostics.pinIcons)}
+Pin details read: visiting ${pinCounts.visiting} / profile type ${pinCounts.ptype} / photo ${pinCounts.photo} of ${shown+hidden}`);
 
   }
   function start() {
@@ -1792,6 +2062,7 @@ Map marker classes seen: ${list(fieldDiagnostics.markerTokens)}`);
     if (event.key === PREF) { enabled = event.newValue !== 'false'; schedule(); }
     if (event.key === SETTINGS) { try { config = withoutRuleFields(core.sanitizeConfig(JSON.parse(event.newValue))); fillForm(); schedule(); } catch {} }
     if (event.key === RULES) { try { ruleGroups = core.sanitizeRuleGroups(JSON.parse(event.newValue)); renderRuleBuilder(); schedule(); } catch {} }
+    if (event.key === FORM) { try { form = sanitizeForm(JSON.parse(event.newValue)); renderForm(); } catch {} }
     if (event.key === THRESHOLD) { try { thresholds = sanitizeThresholds(JSON.parse(event.newValue)); renderModeHint(); schedule(); } catch {} }
     if (event.key === PREFERENCE_RANGES) { try { preferenceRanges = sanitizePreferenceRanges(JSON.parse(event.newValue)); fillForm(activeFormConfig()); schedule(); } catch {} }
   });

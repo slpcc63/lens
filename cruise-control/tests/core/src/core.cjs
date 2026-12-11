@@ -24,12 +24,17 @@ function createComfortCore() {
   const attributeByKey = new Map(profileAttributes.map(a => [a.key,a]));
   // CC-010: chat history is a filter value, not message content.
   const chatChoices = [['any','Any'],['with','With history'],['without','Without history']];
+  // 2.2: account fields read from the record (unverified field names) or the map pin's icons.
+  const profileTypes = [['verified','Verified'],['registered','Registered'],['anonymous','Anonymous']];
   const ruleAttributes = [
     ...comfortOptions.map(([id,label]) => [`comfort:${id}`,label]),
     ...bodies.map(([id,label]) => [`body:${id}`,`Body: ${label}`]),
     ...positions.map(([id,label]) => [`position:${id}`,`Position: ${label}`]),
     ...activityOptions.map(([id,label]) => [`activity:${id}`,label]),
-    ['chat:with','Chat history: with'],['chat:without','Chat history: without']
+    ['chat:with','Chat history: with'],['chat:without','Chat history: without'],
+    ...profileTypes.map(([id,label]) => [`ptype:${id}`,`Profile type: ${label}`]),
+    ['visiting:yes','Visiting'],['visiting:no','Not visiting'],
+    ['photo:yes','Has photo'],['photo:no','No photo']
   ];
   // "Looking For" -> "looking for"; "lookingFor"/"looking_for" -> "looking for".
   function valueKey(value) {
@@ -187,7 +192,51 @@ function createComfortCore() {
     if (rawProfiles.some(p => p && own(p,'extended') && p.extended === null)) for (const a of profileAttributes) patch['attr_'+a.key] = null;
     const chat = chatStatusFromRecord(record);
     if (chat) patch.chat = chat;
+    Object.assign(patch,accountPatch(record));
     return patch;
+  }
+  // Profile type, visiting and photo from the record. Field names are guesses
+  // (unverified on live Sniffies); only explicit booleans or strings count.
+  function accountPatch(record) {
+    const patch = {};
+    const sources = [record,record?.data,record?.data?.profile,record?.publicProfile,record?.profile].filter(s => s && typeof s === 'object');
+    let verified, anonymous, type;
+    for (const source of sources) for (const name of Object.keys(source)) {
+      const k = fieldKey(name), v = source[name];
+      if (['isverified','verified','idverified','isidverified'].includes(k) && typeof v === 'boolean') verified ??= v;
+      else if (['isanonymous','anonymous','isanon','anon','anonymousmode'].includes(k) && typeof v === 'boolean') anonymous ??= v;
+      else if (['accounttype','usertype','profiletype','membertype'].includes(k) && typeof v === 'string') {
+        const t = normalize(v);
+        type ??= /verif/.test(t) ? 'verified' : /anon/.test(t) ? 'anonymous' : /regist|member|basic|standard/.test(t) ? 'registered' : undefined;
+      }
+      else if (['isvisiting','visiting','isvisitor','visitor','istraveling','istravelling','travelmode','intravelmode'].includes(k) && typeof v === 'boolean') patch.visiting ??= v;
+      else if (['hasphoto','hasphotos','hasprofilephoto','hasprofileimage','hasavatar','hasprimaryphoto'].includes(k) && typeof v === 'boolean') patch.photo ??= v;
+      else if (['primaryphoto','profilephoto','profileimage','avatar','avatarurl','primaryimage','mainphoto'].includes(k)) {
+        if (v === null || v === '') patch.photo ??= false;
+        else if (typeof v === 'string' || (typeof v === 'object' && !Array.isArray(v))) patch.photo ??= true;
+      }
+    }
+    if (type) patch.ptype = type;
+    else if (verified === true) patch.ptype = 'verified';
+    else if (anonymous === true) patch.ptype = 'anonymous';
+    else if (verified === false && anonymous === false) patch.ptype = 'registered';
+    return patch;
+  }
+  // Map pin icons (globe = visiting, mask = anonymous, check = verified, orange
+  // house = hosting). Names come from classes, test ids, alt text and image file
+  // names; which ones Sniffies uses is unverified.
+  function pinSignals(tokens) {
+    const out = {};
+    for (const token of tokens) {
+      const t = String(token).toLowerCase();
+      if (/globe|visit/.test(t)) out.visiting = true;
+      if (/mask|anon/.test(t)) out.anonymous = true;
+      if (/verif|check[-_]?mark|badge[-_]?check/.test(t)) out.verified = true;
+      if (/(^|[-_ /])(host|hosting|can[-_]?host|house|home)([-_ .]|$)/.test(t)) out.host = true;
+      if (/(^|[-_ /])(travel|travels|traveling|can[-_]?travel|car)([-_ .]|$)/.test(t)) out.travel = true;
+      if (/no[-_]?photo|placeholder|silhouette|default[-_]?(avatar|photo|image)|avatar[-_]?(empty|blank|default)/.test(t)) out.noPhoto = true;
+    }
+    return out;
   }
   // Looks for the attribute fields by name inside the profile's extended data
   // (two levels deep). Field names are unverified guesses; the DOM rows are the
@@ -359,6 +408,8 @@ function createComfortCore() {
       const values = data?.['attr_'+id], wanted = String(attribute).split(':').slice(2).join(':');
       return Array.isArray(values) ? values.includes(wanted) : null;
     }
+    if (kind === 'ptype') return data?.ptype == null ? null : data.ptype === id;
+    if (kind === 'visiting' || kind === 'photo') { const v = data?.[kind]; return typeof v !== 'boolean' ? null : id === 'yes' ? v : !v; }
     if (kind === 'chat') {
       const status = data?.chat;
       if (status !== 'present' && status !== 'absent') return null; // unknown is never "no history"
@@ -404,7 +455,9 @@ function createComfortCore() {
     let total = 0, matched = 0;
     const groups = new Map();
     for (const rule of rules || []) {
-      if (rule.attribute.startsWith('attr:')) { const d = ruleDomain(rule.attribute); groups.set(d,(groups.get(d) || false) || ruleMatches(data,rule,now) === true); continue; }
+      // 2.2: every multi-choice "has" group (body, position, profile type...) is one point, like attr groups.
+      if (rule.condition === 'has' && !rule.attribute.startsWith('comfort:')) { const d = ruleDomain(rule.attribute); groups.set(d,(groups.get(d) || false) || ruleMatches(data,rule,now) === true); continue; }
+      if (rule.attribute.startsWith('attr:')) { const d = 'not:'+rule.attribute; groups.set(d,ruleMatches(data,rule,now) === true); continue; }
       total++;
       if (ruleMatches(data,rule,now) === true) matched++;
     }
@@ -502,7 +555,7 @@ function createComfortCore() {
     try { const url = new URL(value,base);return /^(https:|wss:)$/.test(url.protocol) && (url.hostname === 'sniffies.com' || url.hostname.endsWith('.sniffies.com')); } catch { return false; }
   }
   const drainLabels = () => labelSink.splice(0);
-  return {parseTag,drainLabels,knownCategories,valueKey,attributeForTitle,attributeValues,validAttributeRule,profileAttributes,attributeByKey,activityChoices,chatChoices,chatStatusFromTokens,chatStatusFromRecord,attributePatch,normalize,validId,comfortOptions,comfortValues,displayComfort,bodies,positions,activityOptions,ruleAttributes,ranges,defaults,sanitizeConfig,sanitizeFavorites,profilePath,routeProfileId,sanitizeRuleGroups,rulesFromConfig,ruleValue,ruleMatches,evaluateRuleSet,scoreRules,scoreRanges,combineScores,comfortValue,profilePatch,recordsFrom,presence,evaluate,matchesPosition,positionFromIcons,toCanonical,displayValue,displayPatch,parsePayload,isSniffiesURL};
+  return {profileTypes,pinSignals,accountPatch,parseTag,drainLabels,knownCategories,valueKey,attributeForTitle,attributeValues,validAttributeRule,profileAttributes,attributeByKey,activityChoices,chatChoices,chatStatusFromTokens,chatStatusFromRecord,attributePatch,normalize,validId,comfortOptions,comfortValues,displayComfort,bodies,positions,activityOptions,ruleAttributes,ranges,defaults,sanitizeConfig,sanitizeFavorites,profilePath,routeProfileId,sanitizeRuleGroups,rulesFromConfig,ruleValue,ruleMatches,evaluateRuleSet,scoreRules,scoreRanges,combineScores,comfortValue,profilePatch,recordsFrom,presence,evaluate,matchesPosition,positionFromIcons,toCanonical,displayValue,displayPatch,parsePayload,isSniffiesURL};
 }
 
 

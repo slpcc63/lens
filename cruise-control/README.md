@@ -5,5 +5,3 @@ Run `python3 build.py`, then use:
 - **Safari / iPhone:** `dist/cruise-control.user.js` in the Userscripts app. Settings there use page storage (see `src/CHANGES.md`).
 
 Source is `src/` only. `brand/` holds the icon art and previews, `scripts/` the icon tools, `tests/` the browser and core suites, and `QA-RESULTS.md` the latest results.
-
-Note: the older `work/` pipeline and root `sniffies-comfort-filter.user.js` (Lens 1.5.0) are left untouched for the Codex branches; this folder supersedes them for the extension.

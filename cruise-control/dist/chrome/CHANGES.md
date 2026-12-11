@@ -1,3 +1,18 @@
+# Cruise Control 2.2.0: layout round 3 (Dec 11 feedback, second set)
+
+- **One combo box per field.** Every option field is a single box: type to narrow the list, or tap to see it all. Long lists stay grouped by Sniffies' sections (Body, Clothing...). Picking applies at once (no + button). Body type, Role / position, Profile type, Host / travel, Looking for and Into toggle values on and off. Comfort levels, Expression, Fetishes, Kinks and Interaction add Has / Doesn't have. When a field isn't being used, it shows only what's chosen.
+- **Typing in the panel** no longer reaches Sniffies' own keyboard shortcuts.
+- **Sections:** Activity (Online, Chat History, Visiting), **Who they are** (Profile type, Has photo, Age, Height, Weight, Endowment, Body type, Role / position) and **What they want** (Host / travel, Looking for, Into, Expression, Comfort levels, Fetishes, Kinks, Interaction). Sections fold; fields don't. Section headings sit furthest left and field labels one step in. Section names are set in one place (SECTION_TITLES).
+- **Segmented controls** for Online (Any, On, 10m, 30m, 1h), Chat History, Visiting and Has photo (Any, Yes, No). Tapping the chosen value again clears it.
+- **Everything applies automatically.** Typed ranges apply 0.7 s after typing stops, or at once on Enter or when you leave the box. Apply is now **Done**, which just closes the panel. Reset now also clears typed ranges. Before, those were cleared only after pressing Apply.
+- **Badge = profiles still showing** (99+ cap). The panel says "24 shown · 9 filtered", with "Filtered: 6 didn't match · 3 missing details" under it.
+- **New fields** (unverified on live Sniffies): Profile type (Verified / Registered / Anonymous), Visiting and Has photo. They come from the map pin: a globe means visiting, a mask means anonymous, a check means verified, an orange host icon means hosting, and a pin with no picture means no photo. They also come from the profile data where the field names match a guess. "No" (and Registered) is only inferred once the matching icon has been seen on some pin this session. Technical status now lists "Map pin icons seen" and how many pins had each detail.
+- **Form Builder** (Settings, for user testing): Yes shows only the fields you add from an "Add a filter…" combo box at the top. It starts with Online, Host / travel, Has photo, Profile type, Chat History, Role / position and Age, plus any field that already holds a value. Each field has ×, which clears its value in every tab. Fields have no "Any" option there. One hint line. The field list is shared by Filters, Top Match and Bottom Match. No goes back to the full grouped form.
+- Helper text moved: the Favorites note is now hover text and part of Help, and "Hides profiles that don't match" is the Filters tab's hover text. The chat-history "?" is now a bordered "Info" button.
+- Top/Bottom scoring: a multi-choice group (for example, two body types) now counts as one point, like Looking for already did, so choosing more options no longer lowers the score. "Doesn't have" picks count one point each.
+
+---
+
 # Cruise Control 2.1.0: fixes and panel redesign (Dec 11 feedback)
 
 - **Drag fixed.** The floating button moves again. In 2.0 the larger dial picture inside it was being dragged as an image, which cancelled the move. It also stays put after a reload.
