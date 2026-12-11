@@ -1,4 +1,4 @@
-// Cruise Control 2.0.0 — private local filtering and preference highlighting. Works with Sniffies.
+// Cruise Control 2.1.0 — private local filtering and preference highlighting. Works with Sniffies.
 (()=>{
 'use strict';
 function createComfortCore() {
@@ -39,6 +39,22 @@ function createComfortCore() {
     const text = normalize(String(value ?? '').replace(/([a-z])([A-Z])/g,'$1 $2')).replace(/[’‘'"`]/g,'').replace(/[_:]+/g,' ').replace(/\s+/g,' ').trim();
     return text.length >= 1 && text.length <= 60 ? text : '';
   }
+  // Sniffies groups some tags under categories shown on the left of its picker
+  // (e.g. Fetishes: Body, Clothing, Underwear). A tag may arrive as "Body-Armpits"
+  // or "Armpits"; both are the same option, listed under the Body section.
+  const knownCategories = ['body','clothing','underwear'];
+  const tagAliases = {'mutual play':'mutual'};
+  const labelSink = [];
+  function parseTag(raw, categories = knownCategories) {
+    const text = String(raw ?? '').replace(/\s+/g,' ').trim();
+    let category = '', rest = text;
+    const m = text.match(/^([A-Za-z][A-Za-z ]{1,20}?)\s*[-:]\s*(.+)$/);
+    if (m && categories.includes(m[1].toLowerCase())) { category = m[1].toLowerCase(); rest = m[2]; }
+    let key = valueKey(rest.replace(/-/g,' '));
+    key = tagAliases[key] || key;
+    const label = rest.replace(/-/g,' ').replace(/\s+/g,' ').trim();
+    return key ? {key,label:label.slice(0,60),category} : null;
+  }
   const fieldKey = value => String(value ?? '').toLowerCase().replace(/[^a-z0-9]/g,'');
   function attributeForTitle(title) {
     const t = valueKey(title).replace(/^my /,'');
@@ -52,8 +68,10 @@ function createComfortCore() {
     const out = new Set();
     for (const raw of values) {
       if (typeof raw !== 'string') continue;
-      const v = valueKey(raw);
+      const tag = parseTag(raw);
+      const v = tag?.key;
       if (!v) continue;
+      if (labelSink.length < 2000) labelSink.push({attribute:key,raw});
       if (attribute.fixed) {
         if (/\bhost/.test(v)) out.add('host');
         if (/\btravel/.test(v)) out.add('travel');
@@ -65,7 +83,7 @@ function createComfortCore() {
     const [kind,key,...rest] = String(attribute).split(':');
     if (kind !== 'attr' || !attributeByKey.has(key) || rest.length !== 1) return false;
     const value = rest[0];
-    if (valueKey(value) !== value) return false;
+    if (!value || valueKey(value) !== value || value.length > 60) return false;
     const fixed = attributeByKey.get(key).fixed;
     return !fixed || fixed.some(([id]) => id === value);
   }
@@ -310,7 +328,12 @@ function createComfortCore() {
     for (const key of Object.keys(groups)) {
       if (!Array.isArray(value[key])) continue;
       const seen = new Set();
-      for (const item of value[key].slice(0,300)) {
+      for (let item of value[key].slice(0,300)) {
+        if (item && typeof item.attribute === 'string' && item.attribute.startsWith('attr:')) {
+          const [,key,...value] = item.attribute.split(':');
+          const tag = parseTag(value.join(':'));
+          if (tag) item = {condition:item.condition,attribute:`attr:${key}:${tag.key}`};
+        }
         if (!item || !['has','not'].includes(item.condition) || !(valid.has(item.attribute) || validAttributeRule(item.attribute))) continue;
         const id = `${item.condition}:${item.attribute}`;
         if (!seen.has(id)) { seen.add(id); groups[key].push({condition:item.condition,attribute:item.attribute}); }
@@ -481,7 +504,8 @@ function createComfortCore() {
   function isSniffiesURL(value, base = 'https://sniffies.com/') {
     try { const url = new URL(value,base);return /^(https:|wss:)$/.test(url.protocol) && (url.hostname === 'sniffies.com' || url.hostname.endsWith('.sniffies.com')); } catch { return false; }
   }
-  return {valueKey,attributeForTitle,attributeValues,validAttributeRule,profileAttributes,attributeByKey,activityChoices,chatChoices,chatStatusFromTokens,chatStatusFromRecord,attributePatch,normalize,validId,comfortOptions,comfortValues,displayComfort,bodies,positions,activityOptions,ruleAttributes,ranges,defaults,sanitizeConfig,sanitizeFavorites,profilePath,routeProfileId,sanitizeRuleGroups,rulesFromConfig,ruleValue,ruleMatches,evaluateRuleSet,scoreRules,scoreRanges,combineScores,comfortValue,profilePatch,recordsFrom,presence,evaluate,matchesPosition,positionFromIcons,toCanonical,displayValue,displayPatch,parsePayload,isSniffiesURL};
+  const drainLabels = () => labelSink.splice(0);
+  return {parseTag,drainLabels,knownCategories,valueKey,attributeForTitle,attributeValues,validAttributeRule,profileAttributes,attributeByKey,activityChoices,chatChoices,chatStatusFromTokens,chatStatusFromRecord,attributePatch,normalize,validId,comfortOptions,comfortValues,displayComfort,bodies,positions,activityOptions,ruleAttributes,ranges,defaults,sanitizeConfig,sanitizeFavorites,profilePath,routeProfileId,sanitizeRuleGroups,rulesFromConfig,ruleValue,ruleMatches,evaluateRuleSet,scoreRules,scoreRanges,combineScores,comfortValue,profilePatch,recordsFrom,presence,evaluate,matchesPosition,positionFromIcons,toCanonical,displayValue,displayPatch,parsePayload,isSniffiesURL};
 }
 
 
@@ -497,7 +521,9 @@ const STORE_KEYS = [
   'sniffies-comfort-filter.preference-ranges.v1',
   'sniffies-comfort-filter.favorites.v1',
   'sniffies-comfort-filter.button-position.v1',
-  'sniffies-comfort-filter.attribute-values.v1'
+  'sniffies-comfort-filter.attribute-values.v1',
+  'sniffies-comfort-filter.attribute-values.v2',
+  'sniffies-comfort-filter.match-threshold.v1'
 ];
 const storeCache = new Map();
 const storeListeners = [];
@@ -595,7 +621,8 @@ const runCruiseControl = () => {
       const facts = core.recordsFrom(payload);
       if (!facts.size) return;
       networkSeen = true;
-      for (const [id,patch] of facts) { note(id,patch); networkIds.add(id); learnNetworkValues(patch); }
+      for (const [id,patch] of facts) { note(id,patch); networkIds.add(id); }
+      learnNetworkValues();
       while (networkIds.size > MAX_RECORDS) networkIds.delete(networkIds.values().next().value);
       schedule();
     } catch {}
@@ -727,10 +754,18 @@ const runCruiseControl = () => {
     return layout;
   }
 
+  const svgIcon = body => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  const UI_ICONS = {
+    pause: svgIcon('<path d="M9 6v12M15 6v12"/>'),
+    play: svgIcon('<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>'),
+    settings: svgIcon('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
+    help: svgIcon('<circle cx="12" cy="12" r="9.5"/><path d="M9.3 9.3a2.8 2.8 0 1 1 3.9 2.6c-.8.4-1.2 1-1.2 1.9v.4"/><path d="M12 17.2h.01"/>'),
+    close: svgIcon('<path d="M6 6l12 12M18 6L6 18"/>'),
+    add: svgIcon('<path d="M12 6v12M6 12h12"/>')
+  };
   const RULES = 'sniffies-comfort-filter.rules.v1';
   const PREFERENCE_RANGES = 'sniffies-comfort-filter.preference-ranges.v1';
   const groupNames = {filters:'Filters',top:'Top Preferences',bottom:'Bottom Preferences'};
-  const comfortRuleAttributes = core.ruleAttributes.filter(([id]) => id.startsWith('comfort:'));
   let activeRuleGroup = 'filters', ruleGroups = core.sanitizeRuleGroups(null);
   const emptyRanges = () => Object.fromEntries(Object.keys(core.ranges).map(key => [key,[null,null]]));
   const sanitizePreferenceRanges = value => {
@@ -773,112 +808,175 @@ const runCruiseControl = () => {
     try { store.setItem(RULES,JSON.stringify(ruleGroups)); } catch {}
     renderRuleBuilder(); schedule();
   }
+  // ---- Panel rendering -------------------------------------------------
+  const THRESHOLD = 'sniffies-comfort-filter.match-threshold.v1';
+  const sanitizeThresholds = value => {
+    const out = {top:75,bottom:75};
+    for (const g of ['top','bottom']) { const n = Number(value?.[g]); if (Number.isFinite(n) && n >= 50 && n <= 95) out[g] = Math.round(n/5)*5; }
+    return out;
+  };
+  let thresholds = sanitizeThresholds(null);
+  try { thresholds = sanitizeThresholds(JSON.parse(store.getItem(THRESHOLD))); } catch {}
+  function saveThreshold(group,value) {
+    thresholds = sanitizeThresholds({...thresholds,[group]:value});
+    try { store.setItem(THRESHOLD,JSON.stringify(thresholds)); } catch {}
+    renderModeHint(); schedule();
+  }
+  const modeHints = {
+    filters: () => 'Hides profiles that don’t match.',
+    top: () => `Highlights profiles matching more than ${thresholds.top}% of these with a cyan ring.`,
+    bottom: () => `Highlights profiles matching more than ${thresholds.bottom}% of these with a violet ring.`
+  };
+  function renderModeHint() {
+    if (!shadow) return;
+    shadow.getElementById('mode-hint').textContent = modeHints[activeRuleGroup]();
+    const row = shadow.getElementById('threshold-row'), input = shadow.getElementById('threshold');
+    row.hidden = activeRuleGroup === 'filters';
+    if (activeRuleGroup !== 'filters') {
+      if (input.value !== String(thresholds[activeRuleGroup])) input.value = String(thresholds[activeRuleGroup]);
+      shadow.getElementById('threshold-value').textContent = `${thresholds[activeRuleGroup]}%`;
+      input.setAttribute('aria-valuetext',`more than ${thresholds[activeRuleGroup]} percent`);
+    }
+  }
+  // Options for a builder or chip set: [value, label, category].
+  function domainOptions(domain) {
+    if (domain === 'comfort') return core.comfortOptions.map(([id,label]) => [id,label,'']);
+    if (domain === 'body') return core.bodies.map(([id,label]) => [id,label,'']);
+    if (domain === 'position') return core.positions.map(([id,label]) => [id,label,'']);
+    const key = domain.split(':')[1], attribute = core.attributeByKey.get(key);
+    if (attribute.fixed) return attribute.fixed.map(([id,label]) => [id,label,'']);
+    const options = new Map(Object.entries(vocabulary[key] || {}).map(([k,v]) => [k,[k,v.l,v.c || '']]));
+    // Values saved in any tab stay listed even before they are seen again.
+    for (const rules of Object.values(ruleGroups)) for (const rule of rules) {
+      const [kind,k,value] = rule.attribute.split(':');
+      if (kind === 'attr' && k === key && !options.has(value)) options.set(value,[value,value.replace(/\b\w/g,c => c.toUpperCase()),'']);
+    }
+    return [...options.values()].sort((a,b) => a[1].localeCompare(b[1]));
+  }
+  const ruleAttribute = (domain,value) => domain === 'comfort' || domain === 'body' || domain === 'position' ? `${domain}:${value}` : `${domain}:${value}`;
+  const domainRules = (domain,rules = ruleGroups[activeRuleGroup]) => rules.filter(rule => rule.attribute.startsWith(domain+':'));
+  const categoryName = c => c ? c[0].toUpperCase()+c.slice(1) : 'Other';
+  function ruleText(rule) {
+    const parts = rule.attribute.split(':');
+    const domain = parts[0] === 'attr' ? `attr:${parts[1]}` : parts[0], value = parts[0] === 'attr' ? parts[2] : parts[1];
+    const option = domainOptions(domain).find(([v]) => v === value);
+    return `${rule.condition === 'has' ? 'Has' : 'Doesn’t have'} · ${option?.[1] || value}`;
+  }
+  // Chip sets (Body type, Role / position, Location, Looking for, Into): tap to toggle.
+  function renderChips(container) {
+    const domain = container.dataset.chips, options = domainOptions(domain);
+    const signature = options.map(([v]) => v).join('|');
+    if (container.dataset.signature !== signature) {
+      const focused = shadow.activeElement?.closest?.('.chip')?.dataset.value;
+      container.replaceChildren();
+      if (!options.length) { const hint = document.createElement('p'); hint.className = 'hint'; hint.textContent = 'Appears after you open a few profiles.'; container.append(hint); }
+      for (const [value,label] of options) {
+        const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'chip'; chip.dataset.value = value; chip.textContent = label; chip.setAttribute('aria-pressed','false');
+        chip.addEventListener('click',() => {
+          const selected = new Set(domainRules(domain).filter(r => r.condition === 'has').map(r => r.attribute.slice(domain.length+1)));
+          selected.has(value) ? selected.delete(value) : selected.add(value);
+          replaceCategoryRules(domain,[...selected]);
+        });
+        container.append(chip);
+        if (focused === value) chip.focus();
+      }
+      container.dataset.signature = signature;
+    }
+    const selected = new Set(domainRules(domain).filter(r => r.condition === 'has').map(r => r.attribute.slice(domain.length+1)));
+    for (const chip of container.querySelectorAll('.chip')) { const on = String(selected.has(chip.dataset.value)); if (chip.getAttribute('aria-pressed') !== on) chip.setAttribute('aria-pressed',on); }
+  }
+  // Builders (Comfort levels, Expression, Fetishes, Kinks, Interaction): the same
+  // Has / Doesn't have + option + "+" pattern as Comfort levels, with a search box
+  // and the option list grouped by Sniffies' categories (Body, Clothing, ...).
+  function buildBuilder(container) {
+    const domain = container.dataset.builder, label = container.dataset.label;
+    const withSearch = domain !== 'comfort';
+    container.innerHTML = `${withSearch ? `<input type="search" class="search" placeholder="Search ${label.toLowerCase()}…" aria-label="Search ${label}">` : ''}<div class="builder"><select class="condition" aria-label="${label} condition"><option value="has">Has</option><option value="not">Doesn’t have</option></select><select class="option" aria-label="${label} option"></select><button type="button" class="add" aria-label="Add ${label} rule">${UI_ICONS.add}</button></div><p class="hint status" role="status" aria-live="polite"></p><div class="rule-list"></div>`;
+    const search = container.querySelector('.search'), select = container.querySelector('.option'), status = container.querySelector('.status');
+    search?.addEventListener('input',() => fillBuilderOptions(container));
+    search?.addEventListener('keydown',event => { if (event.key === 'Enter') { event.preventDefault(); container.querySelector('.add').click(); } });
+    container.querySelector('.add').addEventListener('click',() => {
+      const value = select.value, condition = container.querySelector('.condition').value;
+      if (!value) { status.textContent = 'Pick an option first.'; return; }
+      const attribute = ruleAttribute(domain,value);
+      const next = structuredClone(ruleGroups), rules = next[activeRuleGroup];
+      if (rules.some(r => r.attribute === attribute && r.condition === condition)) { status.textContent = 'Already added.'; return; }
+      // Has and Doesn't have for the same option can't both apply; keep the newest.
+      next[activeRuleGroup] = rules.filter(r => r.attribute !== attribute);
+      next[activeRuleGroup].push({condition,attribute});
+      status.textContent = '';
+      if (search) search.value = '';
+      saveRuleGroups(next);
+    });
+    container.dataset.built = '1';
+  }
+  function fillBuilderOptions(container) {
+    const domain = container.dataset.builder, select = container.querySelector('.option');
+    const term = core.normalize(container.querySelector('.search')?.value || '');
+    const options = domainOptions(domain).filter(([,label,category]) => !term || core.normalize(label).includes(term) || core.normalize(category).includes(term));
+    const signature = term+'|'+options.map(([v]) => v).join('|');
+    if (select.dataset.signature === signature) return;
+    const previous = select.value;
+    select.replaceChildren();
+    if (!options.length) select.add(new Option(domainOptions(domain).length ? 'No match' : 'Appears after you open a few profiles',''));
+    const groups = new Map();
+    for (const option of options) { const c = option[2]; if (!groups.has(c)) groups.set(c,[]); groups.get(c).push(option); }
+    const hasCategories = [...groups.keys()].some(Boolean);
+    for (const [category,items] of [...groups].sort((a,b) => (a[0] ? 0 : 1)-(b[0] ? 0 : 1) || a[0].localeCompare(b[0]))) {
+      const parent = hasCategories ? Object.assign(document.createElement('optgroup'),{label:categoryName(category)}) : select;
+      for (const [value,label] of items) parent.append(new Option(label,value));
+      if (parent !== select) select.append(parent);
+    }
+    if ([...select.options].some(o => o.value === previous)) select.value = previous;
+    select.dataset.signature = signature;
+  }
+  function renderBuilder(container) {
+    if (!container.dataset.built) buildBuilder(container);
+    fillBuilderOptions(container);
+    // Nothing seen yet for this list: show one short line instead of empty controls.
+    const empty = !domainOptions(container.dataset.builder).length;
+    for (const el of container.querySelectorAll('.search, .builder')) el.hidden = empty;
+    let note = container.querySelector('.empty-note');
+    if (empty && !note) { note = document.createElement('p'); note.className = 'hint empty-note'; note.textContent = 'Appears after you open a few profiles.'; container.prepend(note); }
+    if (note) note.hidden = !empty;
+    const list = container.querySelector('.rule-list'), domain = container.dataset.builder;
+    const rules = domainRules(domain);
+    const signature = rules.map(r => r.condition+r.attribute).join('|')+'|'+rules.map(ruleText).join('|');
+    if (list.dataset.signature === signature) return;
+    list.replaceChildren();
+    for (const rule of rules) {
+      const row = document.createElement('div'); row.className = 'rule-row';
+      const text = document.createElement('span'); text.textContent = ruleText(rule);
+      if (rule.condition === 'not') row.classList.add('not');
+      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'rule-remove'; remove.innerHTML = UI_ICONS.close; remove.setAttribute('aria-label','Remove '+ruleText(rule));
+      remove.addEventListener('click',() => { const next = structuredClone(ruleGroups); next[activeRuleGroup] = next[activeRuleGroup].filter(r => !(r.attribute === rule.attribute && r.condition === rule.condition)); saveRuleGroups(next); });
+      row.append(text,remove); list.append(row);
+    }
+    list.dataset.signature = signature;
+  }
   function renderRuleBuilder() {
     if (!shadow) return;
     for (const button of shadow.querySelectorAll('[data-rule-group]')) {
       const selected = button.dataset.ruleGroup === activeRuleGroup;
       button.setAttribute('aria-selected',String(selected)); button.tabIndex = selected ? 0 : -1;
     }
-    const list = shadow.getElementById('rule-list');
-    if (!list) return;
-    list.replaceChildren();
-    const rules = ruleGroups[activeRuleGroup], comfortRules = rules.filter(rule => rule.attribute.startsWith('comfort:'));
-    for (const input of shadow.querySelectorAll('[data-category-rule]')) {
-      const [domain,id] = input.dataset.categoryRule.split(':');
-      input.checked = rules.some(rule => rule.condition === 'has' && rule.attribute === `${domain}:${id}`);
-    }
+    if (!shadow.getElementById('activity')) return;
+    const rules = ruleGroups[activeRuleGroup];
     const activity = rules.find(rule => rule.condition === 'has' && rule.attribute.startsWith('activity:'))?.attribute.split(':')[1] || 'any';
     const activitySelect = shadow.getElementById('activity');
-    if (activitySelect) {
-      // A rule saved by 1.6 or earlier as "Online now" stays selectable until changed.
-      const legacy = activitySelect.querySelector('option[value="now"]');
-      if (activity === 'now' && !legacy) activitySelect.add(new Option('Online now (saved earlier)','now'));
-      else if (activity !== 'now' && legacy) legacy.remove();
-      activitySelect.value = activity;
+    // A rule saved by 1.6 or earlier as "Online now" stays selectable until changed.
+    const legacy = activitySelect.querySelector('option[value="now"]');
+    if (activity === 'now' && !legacy) activitySelect.add(new Option('Online now (saved earlier)','now'));
+    else if (activity !== 'now' && legacy) legacy.remove();
+    activitySelect.value = activity;
+    shadow.getElementById('chat').value = rules.find(rule => rule.condition === 'has' && rule.attribute.startsWith('chat:'))?.attribute.split(':')[1] || 'any';
+    for (const container of shadow.querySelectorAll('[data-chips]')) renderChips(container);
+    for (const container of shadow.querySelectorAll('[data-builder]')) renderBuilder(container);
+    for (const badge of shadow.querySelectorAll('[data-count]')) {
+      const n = badge.dataset.count === 'ranges' ? Object.keys(core.ranges).filter(k => activeFormConfig()[k].some(v => v !== null)).length : domainRules(badge.dataset.count).length;
+      badge.textContent = n ? String(n) : ''; badge.hidden = !n;
     }
-    const chat = rules.find(rule => rule.condition === 'has' && rule.attribute.startsWith('chat:'))?.attribute.split(':')[1] || 'any';
-    for (const button of shadow.querySelectorAll('[data-chat]')) {
-      const on = button.dataset.chat === chat;
-      button.setAttribute('aria-checked',String(on)); button.tabIndex = on ? 0 : -1;
-    }
-    renderChipGroups();
-    if (!comfortRules.length) {
-      const empty = document.createElement('p'); empty.className = 'hint';
-      empty.textContent = 'No comfort-level rules in this group.';
-      list.append(empty);
-    }
-    comfortRules.forEach(rule => {
-      const index = rules.indexOf(rule);
-      const row = document.createElement('div'); row.className = 'rule-row';
-      const text = document.createElement('span'); text.textContent = ruleLabel(rule);
-      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'rule-remove'; remove.textContent = '×'; remove.setAttribute('aria-label','Remove '+ruleLabel(rule));
-      remove.addEventListener('click',() => { const next = structuredClone(ruleGroups); next[activeRuleGroup].splice(index,1); saveRuleGroups(next); });
-      row.append(text,remove); list.append(row);
-    });
-  }
-  // CC-003..CC-009: one reusable multi-select toggle-chip group per attribute.
-  function chipOptions(attribute) {
-    if (attribute.fixed) return attribute.fixed;
-    const options = new Map(Object.entries(vocabulary[attribute.key] || {}));
-    // Values saved in any group stay visible even before they are seen again.
-    for (const rules of Object.values(ruleGroups)) for (const rule of rules) {
-      const [kind,key,value] = rule.attribute.split(':');
-      if (kind === 'attr' && key === attribute.key && !options.has(value)) options.set(value,value.replace(/\b\w/g,c => c.toUpperCase()));
-    }
-    return [...options].sort((a,b) => a[1].localeCompare(b[1]));
-  }
-  function renderChipGroups() {
-    const container = shadow?.getElementById('chip-groups');
-    if (!container) return;
-    const rules = ruleGroups[activeRuleGroup];
-    for (const attribute of core.profileAttributes) {
-      let group = container.querySelector(`[data-attr-group="${attribute.key}"]`);
-      if (!group) {
-        group = document.createElement('fieldset'); group.className = 'chip-group'; group.dataset.attrGroup = attribute.key;
-        const legend = document.createElement('legend'); const title = document.createElement('span'); title.textContent = attribute.label; title.id = `chips-${attribute.key}-label`;
-        const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'chip-clear'; clear.textContent = 'Clear'; clear.setAttribute('aria-label',`Clear ${attribute.label}`);
-        clear.addEventListener('click',() => replaceCategoryRules(`attr:${attribute.key}`,[]));
-        legend.append(title,clear);
-        const list = document.createElement('div'); list.className = 'chip-list'; list.setAttribute('role','group'); list.setAttribute('aria-labelledby',title.id);
-        group.append(legend,list); container.append(group);
-      }
-      const list = group.querySelector('.chip-list');
-      const options = chipOptions(attribute);
-      const signature = options.map(([k]) => k).join('|');
-      if (list.dataset.signature !== signature) {
-        const focused = shadow.activeElement?.closest?.('.chip')?.dataset.value;
-        list.replaceChildren();
-        if (!options.length) { const hint = document.createElement('p'); hint.className = 'hint'; hint.textContent = 'No values seen yet. Open a few profiles and they appear here.'; list.append(hint); }
-        for (const [value,label] of options) {
-          const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'chip'; chip.dataset.value = value; chip.textContent = label;
-          chip.setAttribute('aria-pressed','false');
-          chip.addEventListener('click',() => toggleChip(attribute.key,value));
-          list.append(chip);
-          if (focused === value) chip.focus();
-        }
-        list.dataset.signature = signature;
-      }
-      const selected = new Set(rules.filter(rule => rule.condition === 'has' && rule.attribute.startsWith(`attr:${attribute.key}:`)).map(rule => rule.attribute.split(':')[2]));
-      for (const chip of list.querySelectorAll('.chip')) { const on = selected.has(chip.dataset.value); if (chip.getAttribute('aria-pressed') !== String(on)) chip.setAttribute('aria-pressed',String(on)); }
-      group.querySelector('.chip-clear').hidden = !selected.size;
-    }
-  }
-  function toggleChip(key,value) {
-    const attribute = `attr:${key}:${value}`;
-    const next = structuredClone(ruleGroups);
-    const rules = next[activeRuleGroup];
-    const index = rules.findIndex(rule => rule.condition === 'has' && rule.attribute === attribute);
-    if (index >= 0) rules.splice(index,1); else rules.push({condition:'has',attribute});
-    saveRuleGroups(next);
-  }
-  function addSelectedRule() {
-    const condition = shadow.getElementById('rule-condition').value;
-    const attribute = shadow.getElementById('rule-attribute').value;
-    const duplicate = ruleGroups[activeRuleGroup].some(rule => rule.condition === condition && rule.attribute === attribute);
-    const status = shadow.getElementById('rule-status');
-    if (duplicate) { status.textContent = 'That rule is already in this group.'; return; }
-    const next = structuredClone(ruleGroups); next[activeRuleGroup].push({condition,attribute});
-    status.textContent = 'Rule added.'; saveRuleGroups(next);
+    renderModeHint();
   }
   function replaceCategoryRules(domain,values) {
     const next = structuredClone(ruleGroups);
@@ -1076,8 +1174,10 @@ const runCruiseControl = () => {
     if (!key || /[0-9a-f]{12,}/i.test(key)) return; // skip anything that looks like an id
     if (map.has(key) || map.size < 60) map.set(key,(map.get(key) || 0)+1);
   }
-  // Attribute vocabulary: the option labels Cruise Control has seen, per attribute. No profile ids.
-  const VALUES = 'sniffies-comfort-filter.attribute-values.v1';
+  // Attribute vocabulary: the option labels Cruise Control has seen, per attribute,
+  // with Sniffies' category for each (e.g. Body). No profile ids or names.
+  const VALUES = 'sniffies-comfort-filter.attribute-values.v2', OLD_VALUES = 'sniffies-comfort-filter.attribute-values.v1';
+  const VOCAB_CAP = 400;
   let vocabulary = {};
   const sanitizeVocabulary = value => {
     const out = {};
@@ -1085,33 +1185,46 @@ const runCruiseControl = () => {
       if (a.fixed) continue;
       const entries = value && typeof value === 'object' && value[a.key] && typeof value[a.key] === 'object' ? Object.entries(value[a.key]) : [];
       const clean = {};
-      for (const [k,label] of entries.slice(0,80)) if (core.valueKey(k) === k && typeof label === 'string' && label.length <= 60) clean[k] = label;
+      for (const [k,entry] of entries.slice(0,VOCAB_CAP)) {
+        // v1 stored "key": "Label"; v2 stores "key": {l:"Label", c:"body"}.
+        const raw = typeof entry === 'string' ? entry : entry?.l;
+        if (typeof raw !== 'string' || raw.length > 60) continue;
+        const tag = core.parseTag(typeof entry === 'string' ? entry : (entry.c ? `${entry.c}-${raw}` : raw));
+        if (!tag || clean[tag.key]) continue;
+        clean[tag.key] = {l:tag.label,c:tag.category || (typeof entry === 'object' && core.knownCategories.includes(entry.c) ? entry.c : '')};
+      }
       out[a.key] = clean;
     }
     return out;
   };
-  try { vocabulary = sanitizeVocabulary(JSON.parse(store.getItem(VALUES))); } catch { vocabulary = sanitizeVocabulary(null); }
+  try { vocabulary = sanitizeVocabulary(JSON.parse(store.getItem(VALUES) || store.getItem(OLD_VALUES))); } catch { vocabulary = sanitizeVocabulary(null); }
   let vocabularyTimer = 0;
   function learnValues(key,labels) {
     const attribute = core.attributeByKey.get(key);
     if (!attribute || attribute.fixed) return;
     const bucket = vocabulary[key] || (vocabulary[key] = {});
     let changed = false;
-    for (const label of labels) {
-      const k = core.valueKey(label);
-      if (!k || bucket[k] || Object.keys(bucket).length >= 80) continue;
-      bucket[k] = label.slice(0,60); changed = true;
+    for (const raw of labels) {
+      const tag = core.parseTag(raw);
+      if (!tag) continue;
+      const prior = bucket[tag.key];
+      if (prior) { if (!prior.c && tag.category) { prior.c = tag.category; changed = true; } continue; }
+      if (Object.keys(bucket).length >= VOCAB_CAP) continue;
+      bucket[tag.key] = {l:tag.label,c:tag.category}; changed = true;
     }
     if (!changed) return;
     clearTimeout(vocabularyTimer);
-    vocabularyTimer = setTimeout(() => { try { store.setItem(VALUES,JSON.stringify(vocabulary)); } catch {} renderChipGroups(); },400);
+    vocabularyTimer = setTimeout(() => { try { store.setItem(VALUES,JSON.stringify(vocabulary)); store.removeItem(OLD_VALUES); } catch {} renderRuleBuilder(); },400);
   }
-  function learnNetworkValues(patch) {
-    for (const a of core.profileAttributes) {
-      const values = patch['attr_'+a.key];
-      if (Array.isArray(values) && values.length && !a.fixed) learnValues(a.key,values.filter(v => !vocabulary[a.key]?.[v]).map(v => v.replace(/\b\w/g,c => c.toUpperCase())));
+  function learnNetworkValues() {
+    const byAttribute = new Map();
+    for (const {attribute,raw} of core.drainLabels()) {
+      if (!byAttribute.has(attribute)) byAttribute.set(attribute,[]);
+      byAttribute.get(attribute).push(raw);
     }
+    for (const [attribute,raws] of byAttribute) learnValues(attribute,raws);
   }
+
   function currentUserId() { return document.querySelector('.marker-container.current-visitor[id]')?.id; }
   function profileIdentity(profile) {
     const routeId = core.routeProfileId(location.pathname);
@@ -1240,6 +1353,9 @@ const runCruiseControl = () => {
         const filtered = core.evaluateRuleSet(values,ruleGroups.filters,now,config.missing);
         const top = core.combineScores(core.scoreRules(values,ruleGroups.top,now),core.scoreRanges(values,preferenceRanges.top));
         const bottom = core.combineScores(core.scoreRules(values,ruleGroups.bottom,now),core.scoreRanges(values,preferenceRanges.bottom));
+        // Same scoring; only the cut-off is the user's (default: more than 75%).
+        top.qualifies = top.total > 0 && top.percentage > thresholds.top;
+        bottom.qualifies = bottom.total > 0 && bottom.percentage > thresholds.bottom;
         results.set(id,{chat:values.chat,hide:legacy.hide || filtered.hide,missing:[...new Set([...legacy.missing,...filtered.missing])],reasons:[...new Set([...legacy.reasons,...filtered.reasons])],top,bottom});
       }
       return results.get(id);
@@ -1369,44 +1485,70 @@ const runCruiseControl = () => {
     host = document.createElement('div'); host.id = 'scf-controls-v1';
     shadow = host.attachShadow({mode:'closed'});
     const range = (key,label) => `<fieldset class="range"><legend id="${key}-label">${label}</legend><div class="pair">${key === 'height' ? `<select id="${key}-min" aria-label="Minimum ${key}"></select><span>to</span><select id="${key}-max" aria-label="Maximum ${key}"></select>` : `<input id="${key}-min" type="text" inputmode="decimal" placeholder="Minimum" aria-label="Minimum ${key}"><span>to</span><input id="${key}-max" type="text" inputmode="decimal" placeholder="Maximum" aria-label="Maximum ${key}">`}</div></fieldset>`;
-    const choices = (domain,options) => options.map(([id,label]) => `<label class="choice"><input type="checkbox" data-category-rule="${domain}:${id}"><span>${label}</span></label>`).join('');
     shadow.innerHTML = `
       <style>
-        :host{--navy:#0b1023;--surface:#151b33;--raised:#1f2850;--line:#344165;--text:#f7f8fc;--muted:#aeb8d1;--blue:#3b82f6;--violet:#a855f7;--cyan:#22d3ee;--amber:#ffb547;all:initial;position:fixed;right:12px;bottom:calc(72px + env(safe-area-inset-bottom,0px));z-index:2147483646;color:var(--text);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color-scheme:dark}
-        *{box-sizing:border-box}button,a,input,select{font:inherit}button{cursor:pointer}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--amber);outline-offset:2px}[hidden]{display:none!important}
-        #chip{position:relative;z-index:1;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;display:grid;place-items:center;margin-left:auto;width:48px;height:48px;padding:0;background:linear-gradient(145deg,#202947,#0b1023);border:1px solid #3b82f6;border-radius:16px;box-shadow:0 7px 24px #0b102399,0 0 0 3px #22d3ee22}#chip>img{width:40px;height:40px;object-fit:contain}#chip-count{position:absolute;right:-6px;top:-7px;min-width:21px;height:21px;padding:0 5px;display:grid;place-items:center;border-radius:11px;background:var(--amber);border:2px solid var(--navy);color:var(--navy);font-size:11px;font-weight:800}
-        #chip.dragging{cursor:grabbing}#safe-area{position:absolute;visibility:hidden;pointer-events:none;width:0;height:0;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}#panel{position:fixed;width:min(344px,calc(100vw - 20px));max-height:calc(100dvh - 132px - env(safe-area-inset-bottom,0px));background:linear-gradient(165deg,#18203b 0%,var(--navy) 72%);border:1px solid var(--line);border-radius:18px;margin-bottom:9px;box-shadow:0 18px 52px #060918c7;display:flex;flex-direction:column;overflow:hidden}
-        header{display:flex;gap:5px;align-items:center;padding:7px 8px;border-bottom:1px solid var(--line);flex-shrink:0}.brand{min-width:0;margin-right:auto}.brand small{display:block;color:var(--amber);font-size:9px;font-weight:800;letter-spacing:.13em}.brand h2{font-size:17px;line-height:1.1;margin:2px 0 0}.icon-button{display:grid;place-items:center;width:36px;min-width:36px;height:36px;min-height:36px;padding:0;border:1px solid transparent;border-radius:11px;background:var(--raised);color:var(--text)}.icon-button img{width:23px;height:23px;object-fit:contain}#toggle[aria-pressed="false"]{border-color:var(--amber)}#close{background:transparent}#close img{width:20px;height:20px}
-        #scroll{overflow:auto;overscroll-behavior:contain;padding:10px;-webkit-overflow-scrolling:touch}p{margin:7px 0;color:var(--muted);font-size:12px}.actions{display:flex;gap:7px}button,.secondary{min-height:40px;border:1px solid #7183b5;border-radius:10px;padding:8px 11px;background:linear-gradient(135deg,var(--blue),var(--violet));color:#fff;font-weight:700}.secondary{background:var(--raised);color:var(--text);text-decoration:none;text-align:center;flex:1}
-        .status-card{padding:9px 10px;margin-bottom:9px;border:1px solid var(--line);border-radius:12px;background:#10172de6}.status-head{display:flex;align-items:center;gap:7px}.status-dot{width:8px;height:8px;border-radius:50%;background:#57d99a;box-shadow:0 0 0 3px #57d99a22}.status-dot.paused{background:var(--amber);box-shadow:0 0 0 3px #ffb54722}#status{color:var(--text);font-weight:750;margin:0}#blocking-summary{color:#d7def1;margin:4px 0 1px}#coverage{margin:1px 0;color:var(--muted)}.field-label{display:block;margin-top:11px;font-weight:700;font-size:12px}.hint{font-size:11px;color:var(--muted)}select,input[type=text]{width:100%;min-height:40px;border:1px solid #536188;border-radius:9px;background:#11182d;color:var(--text);padding:7px 8px;font-size:15px}select{margin:4px 0}input::placeholder{color:#8994af}
-        fieldset{min-width:0;margin:12px 0 0;padding:0;border:0}legend{padding:0 0 5px;font-size:12px;font-weight:750}.pair{display:grid;grid-template-columns:minmax(0,1fr) 16px minmax(0,1fr);align-items:center;gap:5px}.pair span{text-align:center;color:var(--muted)}.rule-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin:0 0 9px}.rule-tabs button{min-height:36px;padding:5px 3px;font-size:11px;background:var(--raised);color:var(--text);border-color:var(--line)}.rule-tabs button[aria-selected="true"]{background:linear-gradient(135deg,var(--blue),var(--violet));border-color:#b9c7ff}.builder{display:grid;grid-template-columns:.9fr 1.4fr 40px;gap:5px;align-items:end}.builder .field-label{margin-top:0}.builder #add-rule{width:40px;padding:0;font-size:0;background:var(--raised) url("${CC_ICONS.add}") center/25px no-repeat}.rule-row{display:flex;align-items:center;justify-content:space-between;gap:7px;padding:6px 3px;border-bottom:1px solid var(--line)}.rule-remove{min-width:40px;width:40px;padding:0;background:transparent url("${CC_ICONS.remove}") center/24px no-repeat;font-size:0}.advanced{margin-top:12px;border-top:1px solid var(--line);padding-top:5px}.advanced summary{cursor:pointer;min-height:40px;padding:9px 0;font-weight:700}.checks{display:grid;grid-template-columns:1fr 1fr;gap:5px}.choice{display:flex;align-items:center;gap:6px;min-height:36px;padding:5px;border:1px solid var(--line);border-radius:9px}.choice input{width:17px;height:17px;accent-color:var(--violet)}.choice:has(input:checked){background:#2a3156;border-color:var(--violet)}.section-title{margin:13px 0 4px;font-weight:750;color:var(--text)}.settings-row{margin-bottom:10px}.help h3{margin:13px 0 3px;font-size:14px}
-        #footer{padding:9px 10px;border-top:1px solid var(--line);flex-shrink:0;background:#10162a}#apply{flex:1}#reset{background:transparent;color:#d7def1}#error{color:#ffd9df;background:#51243a;padding:8px;border-radius:8px;font-size:12px;margin:0 0 8px}.diagnostics{margin-top:12px;border-top:1px solid var(--line);padding-top:6px}.diagnostics summary{cursor:pointer;min-height:40px;padding:9px 0}.diagnostics pre{font:11px/1.5 ui-monospace,SFMono-Regular,monospace;white-space:pre-wrap;color:var(--muted);user-select:text}
-        .chip-group{margin:10px 0 0}.chip-group legend{display:flex;width:100%;justify-content:space-between;align-items:center}.chip-list{display:flex;flex-wrap:wrap;gap:6px}.chip{min-height:34px;padding:5px 11px;border-radius:17px;border:1px solid var(--line);background:var(--raised);color:var(--text);font-weight:600;font-size:12px}.chip[aria-pressed="true"]{background:linear-gradient(135deg,var(--blue),var(--violet));border-color:#b9c7ff;color:#fff}.chip-clear{min-height:28px;padding:2px 8px;font-size:11px;background:transparent;border-color:transparent;color:var(--muted);text-decoration:underline}.segmented{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}.segmented button{min-height:36px;padding:5px 3px;font-size:12px;background:var(--raised);color:var(--text);border-color:var(--line)}.segmented button[aria-checked="true"]{background:linear-gradient(135deg,var(--blue),var(--violet));border-color:#b9c7ff;color:#fff}
-        .favorites{margin:0 0 9px;border:1px solid var(--line);border-radius:10px;padding:0 8px}.favorites summary{cursor:pointer;min-height:40px;padding:9px 0;font-weight:700}.favorite-row{padding:8px 0}.favorite-row .actions{margin-top:5px;flex-wrap:wrap}.favorite-row .secondary{font-size:12px;padding:7px}
+        :host{--base:#0f111a;--card:#161926;--input:#1e2233;--elev:#262b40;--line:rgba(255,255,255,.08);--text:#f3f5fa;--muted:#94a3b8;--blue:#3b82f6;--violet:#a855f7;--cyan:#22d3ee;--amber:#ffb547;all:initial;position:fixed;right:12px;bottom:calc(72px + env(safe-area-inset-bottom,0px));z-index:2147483646;color:var(--text);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color-scheme:dark}
+        *{box-sizing:border-box}button,a,input,select{font:inherit;color:inherit}button{cursor:pointer}[hidden]{display:none!important}
+        :focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+        svg{display:block}
+        #chip{position:relative;z-index:1;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;display:grid;place-items:center;margin-left:auto;width:48px;height:48px;padding:0;background:linear-gradient(145deg,#1e2233,#0f111a);border:0;border-radius:16px;box-shadow:0 7px 24px #000a,0 0 0 1px var(--line)}#chip>img{pointer-events:none;-webkit-user-drag:none;user-select:none;width:40px;height:40px;object-fit:contain}#chip-count{position:absolute;right:-6px;top:-7px;min-width:21px;height:21px;padding:0 5px;display:grid;place-items:center;border-radius:11px;background:var(--amber);border:2px solid var(--base);color:var(--base);font-size:11px;font-weight:800}
+        #chip.dragging{cursor:grabbing}#safe-area{position:absolute;visibility:hidden;pointer-events:none;width:0;height:0;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}
+        #panel{position:fixed;width:min(360px,calc(100vw - 20px));max-height:calc(100dvh - 132px - env(safe-area-inset-bottom,0px));background:var(--base);border-radius:18px;margin-bottom:9px;box-shadow:0 18px 52px #000c,0 0 0 1px var(--line);display:flex;flex-direction:column;overflow:hidden}
+        header{display:flex;gap:2px;align-items:center;padding:10px 8px 8px 14px;flex-shrink:0}.brand{min-width:0;margin-right:auto}.brand small{display:block;color:var(--amber);font-size:9px;font-weight:800;letter-spacing:.13em}.brand h2{font-size:17px;line-height:1.15;margin:1px 0 0;font-weight:750}
+        .icon-button{display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:9px;background:transparent;color:var(--muted)}.icon-button:hover{color:#fff;background:var(--input)}.icon-button svg{width:16px;height:16px}#toggle[aria-pressed="false"]{color:var(--amber)}
+        #scroll{overflow:auto;overscroll-behavior:contain;padding:0 12px 12px;-webkit-overflow-scrolling:touch}
+        p{margin:6px 0;color:var(--muted);font-size:12px}.hint{font-size:11px;color:var(--muted);margin:4px 0}.hint:empty{display:none}
+        .status{display:flex;align-items:center;gap:9px;padding:8px 11px;border-radius:12px;background:var(--card)}.status-dot{flex:none;width:8px;height:8px;border-radius:50%;background:#34d399;box-shadow:0 0 0 3px #34d39922}.status-dot.paused{background:var(--muted);box-shadow:none}#status{margin:0;color:var(--text);font-weight:700}#status-detail{margin:1px 0 0;font-size:11px}
+        .favorites{margin-top:6px;border-radius:12px;background:var(--card);padding:0 11px}.favorites summary{cursor:pointer;min-height:36px;display:flex;align-items:center;font-weight:650;list-style:none}.favorites summary::-webkit-details-marker{display:none}.favorites summary::after{content:"";margin-left:auto;width:7px;height:7px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg) translateY(-2px)}.favorites[open] summary::after{transform:rotate(-135deg) translateY(-2px)}.favorite-row{padding:6px 0}.favorite-row .actions{margin-top:5px;flex-wrap:wrap}
+        .actions{display:flex;gap:7px}.secondary{flex:1;min-height:34px;border:0;border-radius:9px;padding:6px 10px;background:var(--input);color:var(--text);text-decoration:none;text-align:center;font-size:12px;font-weight:600}
+        .tabs{display:flex;gap:3px;margin-top:10px;padding:3px;border-radius:12px;background:var(--card)}.tabs button{flex:1 1 auto;min-width:0;height:32px;padding:0 6px;border:0;border-radius:9px;background:transparent;color:var(--muted);font-size:11.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tabs button[aria-selected="true"]{background:var(--elev);color:#fff;box-shadow:0 1px 0 rgba(255,255,255,.07) inset,0 2px 6px #0007}
+        #mode-hint{margin:7px 2px 0;font-size:11.5px}.threshold{display:grid;grid-template-columns:auto 1fr 3em;gap:8px;align-items:center;margin:4px 2px 0;font-size:11.5px;color:var(--muted)}.threshold input{width:100%;accent-color:var(--cyan)}#threshold-value{color:var(--text);font-weight:700;text-align:right}
+        .section{margin-top:12px}.section-title{margin:0 0 6px;color:var(--text);font-weight:750;font-size:12px}.sub{margin:10px 0 5px;color:var(--muted);font-size:11px;font-weight:700}
+        .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.field-label{display:flex;align-items:center;gap:5px;margin:0 0 4px;color:var(--muted);font-size:11px;font-weight:700}
+        .info{width:16px;height:16px;padding:0;border:0;border-radius:50%;background:var(--input);color:var(--muted);font-size:10px;font-weight:800;line-height:16px}
+        select,input[type=text],input[type=search]{width:100%;min-height:38px;border:0;border-radius:9px;background:var(--input);color:var(--text);padding:7px 9px;font-size:14px}input::placeholder{color:#6b7891}select:focus,input:focus{outline:none;box-shadow:0 0 0 1px var(--line),0 0 0 3px #22d3ee33}
+        details.fold{margin-top:8px;border-radius:12px;background:var(--card)}details.fold>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;min-height:40px;padding:0 11px;font-weight:750;font-size:12px}details.fold>summary::-webkit-details-marker{display:none}details.fold>summary::after{content:"";margin-left:auto;width:7px;height:7px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg) translateY(-2px)}details.fold[open]>summary::after{transform:rotate(-135deg) translateY(-2px)}details.fold>.body{padding:0 11px 11px}
+        .badge{min-width:18px;height:18px;padding:0 6px;border-radius:9px;background:var(--elev);color:#fff;font-size:11px;font-weight:700;display:inline-grid;place-items:center}
+        .chips{display:flex;flex-wrap:wrap;gap:5px}.chip{min-height:30px;padding:4px 10px;border:0;border-radius:15px;background:var(--input);color:#d5dbe8;font-size:12px;font-weight:600}.chip[aria-pressed="true"]{background:var(--elev);color:#fff;box-shadow:0 0 0 1px var(--cyan) inset}
+        .builder{display:grid;grid-template-columns:8em minmax(0,1fr) 38px;gap:6px;align-items:center}.search{margin-bottom:6px}.add{display:grid;place-items:center;width:38px;height:38px;padding:0;border:0;border-radius:9px;background:var(--input);color:var(--cyan)}.add svg{width:16px;height:16px}
+        .rule-list:empty{display:none}.rule-list{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}.rule-row{display:inline-flex;align-items:center;gap:2px;padding:2px 2px 2px 10px;border-radius:15px;background:var(--elev);font-size:12px;color:#fff}.rule-row.not{box-shadow:0 0 0 1px #f8717166 inset}.rule-remove{display:grid;place-items:center;width:26px;height:26px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted)}.rule-remove:hover{color:#fff}.rule-remove svg{width:12px;height:12px}
+        fieldset{min-width:0;margin:10px 0 0;padding:0;border:0}legend{padding:0 0 4px;font-size:11px;font-weight:700;color:var(--muted)}.pair{display:grid;grid-template-columns:minmax(0,1fr) 16px minmax(0,1fr);align-items:center;gap:5px}.pair span{text-align:center;color:var(--muted)}
+        .settings-row{margin-bottom:10px}.help h3{margin:13px 0 3px;font-size:13px}#settings-view,#help-view{padding-top:4px}
+        #footer{flex-shrink:0;padding:10px 12px;background:var(--base);box-shadow:0 -1px 0 var(--line)}#reset{flex:0 0 auto;min-height:40px;padding:0 14px;border:0;border-radius:10px;background:var(--input);color:var(--text);font-weight:650}#apply,#save-friend{flex:1;min-height:40px;border:0;border-radius:10px;background:linear-gradient(120deg,var(--blue),var(--violet));color:#fff;font-weight:750;box-shadow:0 6px 18px #3b82f640}#error{color:#ffd9df;background:#51243a;padding:8px;border-radius:8px;font-size:12px;margin:0 0 8px}
+        .diagnostics{margin-top:12px}.diagnostics summary{cursor:pointer;min-height:36px;padding:8px 0}.diagnostics pre{font:11px/1.5 ui-monospace,SFMono-Regular,monospace;white-space:pre-wrap;color:var(--muted);user-select:text}
+        #favorite-editor .actions{margin-top:8px}
         @media(max-height:500px){:host{bottom:10px}#panel{max-height:calc(100dvh - 68px)}}
-        @media(prefers-color-scheme:light){:host{--navy:#f7f8fc;--surface:#fff;--raised:#e9edfa;--line:#cbd4eb;--text:#0b1023;--muted:#4e5a78;color-scheme:light}#panel{background:linear-gradient(165deg,#fff,#f1f4fc)}select,input[type=text],.status-card{background:#fff}.choice:has(input:checked){background:#e8e7ff}.secondary,.rule-tabs button{color:var(--text)}#footer{background:#f3f5fb}#reset{color:var(--muted)}}
       </style>
       <span id="safe-area" aria-hidden="true"></span><section id="panel" hidden aria-label="Cruise Control settings">
-        <header><div class="brand"><small>PRIVATE MAP FILTERS</small><h2 id="panel-title">Cruise Control</h2></div><button id="toggle" class="icon-button" type="button" aria-label="Pause Cruise Control" aria-pressed="true"><img id="toggle-icon" src="${CC_ICONS.pause}" alt=""></button><button id="settings-button" class="icon-button" type="button" aria-label="Open settings"><img src="${CC_ICONS.settings}" alt=""></button><button id="help-button" class="icon-button" type="button" aria-label="Open help"><img src="${CC_ICONS.help}" alt=""></button><button id="close" class="icon-button" aria-label="Close Cruise Control"><img src="${CC_ICONS.close}" alt=""></button></header>
+        <header><div class="brand"><small>PRIVATE MAP FILTERS</small><h2 id="panel-title">Cruise Control</h2></div><button id="toggle" class="icon-button" type="button" aria-label="Pause Cruise Control" aria-pressed="true">${UI_ICONS.pause}</button><button id="settings-button" class="icon-button" type="button" aria-label="Open settings">${UI_ICONS.settings}</button><button id="help-button" class="icon-button" type="button" aria-label="Open help">${UI_ICONS.help}</button><button id="close" class="icon-button" type="button" aria-label="Close Cruise Control">${UI_ICONS.close}</button></header>
         <div id="favorite-editor" hidden style="padding:16px;overflow:auto"><label class="field-label" for="friend-name">Name for this friend</label><input id="friend-name" type="text" maxlength="80" placeholder="e.g. Alex"><p id="friend-status" role="status" aria-live="polite"></p><div class="actions"><button id="save-friend" type="button">Save friend</button><button id="remove-friend" class="secondary" type="button" hidden>Remove</button></div></div>
         <div id="scroll"><div id="main-view">
-          <section class="status-card" aria-label="Cruise Control blocking status"><div class="status-head"><span id="status-dot" class="status-dot" aria-hidden="true"></span><p id="status" role="status" aria-live="polite"></p></div><p id="blocking-summary"></p><p id="coverage"></p></section>
-          <details class="favorites" id="favorites-section"><summary id="favorites-summary">Saved · 0</summary><p class="hint">Saved on this device. A saved profile stays available even when Cruise Control hides its map pin.</p><div id="favorites-list"></div><p id="favorites-status" role="status" aria-live="polite"></p></details>
-          <div class="rule-tabs" role="tablist" aria-label="Rule groups">${Object.entries(groupNames).map(([id,label]) => `<button type="button" role="tab" data-rule-group="${id}" aria-selected="${id === 'filters'}">${label}</button>`).join('')}</div>
-          <p class="section-title">Comfort levels</p><div class="builder"><label><span class="field-label">Condition</span><select id="rule-condition" aria-label="Condition"><option value="has">Has</option><option value="not">Doesn’t have</option></select></label><label><span class="field-label">Attribute</span><select id="rule-attribute" aria-label="Comfort level">${comfortRuleAttributes.map(([id,label]) => `<option value="${id}">${label.replace('Comfort: ','')}</option>`).join('')}</select></label><button id="add-rule" type="button" aria-label="Add comfort rule">+</button></div>
-          <p id="rule-status" class="hint" role="status" aria-live="polite"></p><div id="rule-list"></div>
-          <fieldset><legend>Body type</legend><div class="checks">${choices('body',core.bodies)}</div></fieldset>
-          <fieldset><legend>Role / position</legend><div class="checks">${choices('position',core.positions)}</div></fieldset>
-          <label class="field-label" for="activity">Online status</label><select id="activity">${core.activityChoices.map(([id,label]) => `<option value="${id}">${label}</option>`).join('')}</select>
-          <fieldset><legend id="chat-label">Chat history</legend><div class="segmented" role="radiogroup" aria-labelledby="chat-label">${core.chatChoices.map(([id,label]) => `<button type="button" role="radio" data-chat="${id}" aria-checked="${id === 'any'}">${label}</button>`).join('')}</div><p class="hint">Unknown chat status follows “When details are missing” in Settings. Cruise Control never reads messages.</p></fieldset>
-          <p class="section-title">Profile details</p><p class="hint">Tap to select. Any selected value in a group matches; every group with a selection must match.</p><div id="chip-groups"></div>
-          <details class="advanced"><summary>Ranges · age, height, weight, endowment</summary><p class="hint">Ranges apply to the selected tab. Each configured range counts as one preference when scoring Top or Bottom matches.</p>
+          <section class="status" aria-label="Cruise Control status"><span id="status-dot" class="status-dot" aria-hidden="true"></span><div><p id="status" role="status" aria-live="polite"></p><p id="status-detail"></p></div></section>
+          <details class="favorites" id="favorites-section"><summary id="favorites-summary">Favorites · 0</summary><p class="hint">Saved on this device. Saved profiles stay listed even when their pin is hidden.</p><div id="favorites-list"></div><p id="favorites-status" class="hint" role="status" aria-live="polite"></p></details>
+          <div class="tabs" role="tablist" aria-label="Rule groups">${Object.entries(groupNames).map(([id,label]) => `<button type="button" role="tab" data-rule-group="${id}" aria-selected="${id === 'filters'}" title="${label}">${label}</button>`).join('')}</div>
+          <p id="mode-hint"></p>
+          <div id="threshold-row" class="threshold" hidden><label for="threshold">Match above</label><input id="threshold" type="range" min="50" max="95" step="5" value="75"><output id="threshold-value" for="threshold">75%</output></div>
+          <div class="section row2"><div><label class="field-label" for="activity">Online status</label><select id="activity">${core.activityChoices.map(([id,label]) => `<option value="${id}">${label}</option>`).join('')}</select></div><div><label class="field-label" for="chat">Chat history <button type="button" id="chat-info-button" class="info" aria-label="About chat history" aria-expanded="false" aria-controls="chat-info">?</button></label><select id="chat">${core.chatChoices.map(([id,label]) => `<option value="${id}">${label}</option>`).join('')}</select></div></div>
+          <p id="chat-info" class="hint" hidden>If Cruise Control can’t tell, the profile follows “When details are missing” in Settings. Messages are never read.</p>
+          <details class="fold" id="ranges-section"><summary>Ranges <span class="badge" data-count="ranges" hidden></span></summary><div class="body"><p class="hint">Tap Apply filters to save ranges.</p>
             ${range('age','Age · years')}${range('height','Height · ft/in or total inches')}${range('weight','Weight · lb')}${range('endowment','Endowment · inches')}
-          </details>
-        </div><div id="settings-view" hidden><div class="settings-row"><label class="field-label" for="units">Units</label><select id="units"><option value="imperial">Feet / inches · pounds</option><option value="metric">Centimeters · kilograms</option></select></div><div class="settings-row"><label class="field-label" for="missing">When details are missing</label><select id="missing"><option value="show">Keep profiles visible</option><option value="hide">Hide until required details arrive</option></select></div><button id="reset-position" type="button" class="secondary">Reset button position</button><details class="diagnostics"><summary>Technical status · v2.0.0</summary><pre id="diagnostics"></pre></details></div>
-        <div id="help-view" class="help" hidden><h3>What Cruise Control hides</h3><p>Filters hide profiles that do not match. The status card separates rule mismatches from profiles hidden while required details are still missing.</p><h3>Top and Bottom</h3><p>Cyan marks Top matches, violet marks Bottom matches, and a dual ring marks profiles that qualify for both. On the map the ring sits just outside the photo, so Sniffies' own borders stay visible.</p><h3>Profile details</h3><p>Location, Looking for, Into, Expression, Fetishes, Kinks and Interaction list the values Cruise Control has seen on profiles you opened. Within a group any selected value matches; every group with a selection must match.</p><h3>Favorites</h3><p>The gradient star in a profile's corner is Cruise Control's own favorite. Sniffies' own favorite button is separate and unchanged.</p><h3>Privacy</h3><p>Cruise Control uses information already delivered to this browser. It makes no additional profile requests and uploads nothing.</p><h3>Moving the button</h3><p>Drag the floating Cruise Control button, or focus it and use Alt plus an arrow key.</p></div></div>
+          </div></details>
+          <div class="section"><p class="section-title">Body type</p><div class="chips" data-chips="body"></div></div>
+          <div class="section"><p class="section-title">Role / position</p><div class="chips" data-chips="position"></div></div>
+          <div class="section"><p class="section-title">Profile details</p>
+            <p class="sub">Location</p><div class="chips" data-chips="attr:location"></div>
+            <p class="sub">Looking for</p><div class="chips" data-chips="attr:lookingfor"></div>
+            <p class="sub">Into</p><div class="chips" data-chips="attr:into"></div>
+            <p class="sub">Expression</p><div data-builder="attr:expression" data-label="Expression"></div>
+          </div>
+          <div class="section"><p class="section-title">Comfort levels</p><div data-builder="comfort" data-label="Comfort level"></div></div>
+          <details class="fold" data-section="fetishes"><summary>Fetishes <span class="badge" data-count="attr:fetishes" hidden></span></summary><div class="body"><div data-builder="attr:fetishes" data-label="Fetishes"></div></div></details>
+          <details class="fold" data-section="kinks"><summary>Kinks <span class="badge" data-count="attr:kinks" hidden></span></summary><div class="body"><div data-builder="attr:kinks" data-label="Kinks"></div></div></details>
+          <details class="fold" data-section="interaction"><summary>Interaction <span class="badge" data-count="attr:interaction" hidden></span></summary><div class="body"><div data-builder="attr:interaction" data-label="Interaction"></div></div></details>
+        </div><div id="settings-view" hidden><div class="settings-row"><label class="field-label" for="units">Units</label><select id="units"><option value="imperial">Feet / inches · pounds</option><option value="metric">Centimeters · kilograms</option></select></div><div class="settings-row"><label class="field-label" for="missing">When details are missing</label><select id="missing"><option value="show">Keep profiles visible</option><option value="hide">Hide until required details arrive</option></select></div><button id="reset-position" type="button" class="secondary">Reset button position</button><details class="diagnostics"><summary>Technical status · v2.1.0</summary><pre id="diagnostics"></pre></details></div>
+        <div id="help-view" class="help" hidden><h3>What Cruise Control hides</h3><p>Filters hide profiles that do not match. The line under the status shows how many were hidden for a mismatch and how many are waiting for details.</p><h3>Top and Bottom Preferences</h3><p>Profiles matching more than the set share of a tab’s choices (75% unless you change the slider) get a ring: cyan for Top, violet for Bottom, both rings for both. On the map the ring sits just outside the photo, so Sniffies' own borders stay visible.</p><h3>Profile details</h3><p>Options come from profiles you’ve opened. Within a group, any selected option matches; every group you use must match. Fetishes and other long lists have a search box, and their options are grouped by Sniffies’ sections (such as Body or Clothing).</p><h3>Favorites</h3><p>The gradient star in a profile's corner is Cruise Control's own favorite. Sniffies' own favorite button is separate and unchanged.</p><h3>Privacy</h3><p>Cruise Control uses information already delivered to this browser. It makes no additional profile requests and uploads nothing.</p><h3>Moving the button</h3><p>Drag the floating Cruise Control button, or focus it and use Alt plus an arrow key.</p></div></div>
         <div id="footer"><p id="error" role="alert" hidden></p><div class="actions"><button id="reset" type="button">Reset</button><button id="apply" type="button">Apply filters</button></div></div>
-      </section><button id="chip" title="Drag to move; tap to open Cruise Control" type="button" aria-label="Open Cruise Control" aria-expanded="false" aria-controls="panel"><img src="${CC_ICONS.filter}" alt=""><span id="chip-count" hidden>0</span></button>`;
+      </section><button id="chip" title="Drag to move; tap to open Cruise Control" type="button" aria-label="Open Cruise Control" aria-expanded="false" aria-controls="panel"><img src="${CC_ICONS.filter}" alt="" draggable="false"><span id="chip-count" hidden>0</span></button>`;
     document.documentElement.append(host);
     const positionControls = enableMovingButton();
     let editingFriend = null, returnFocus = null;
@@ -1453,25 +1595,11 @@ const runCruiseControl = () => {
     shadow.getElementById('toggle').addEventListener('click',() => setEnabled(!enabled));
     shadow.getElementById('settings-button').addEventListener('click',() => showView(shadow.getElementById('settings-view').hidden ? 'settings' : 'main'));
     shadow.getElementById('help-button').addEventListener('click',() => showView(shadow.getElementById('help-view').hidden ? 'help' : 'main'));
-    for (const tab of shadow.querySelectorAll('[data-rule-group]')) tab.addEventListener('click',() => { activeRuleGroup = tab.dataset.ruleGroup; shadow.getElementById('rule-status').textContent = ''; renderRuleBuilder(); fillForm(activeFormConfig()); });
-    shadow.getElementById('add-rule').addEventListener('click',addSelectedRule);
-    for (const input of shadow.querySelectorAll('[data-category-rule]')) input.addEventListener('change',() => {
-      const domain = input.dataset.categoryRule.split(':')[0];
-      const values = [...shadow.querySelectorAll(`[data-category-rule^="${domain}:"]:checked`)].map(item => item.dataset.categoryRule.split(':')[1]);
-      replaceCategoryRules(domain,values);
-    });
+    for (const tab of shadow.querySelectorAll('[data-rule-group]')) tab.addEventListener('click',() => { activeRuleGroup = tab.dataset.ruleGroup; renderRuleBuilder(); fillForm(activeFormConfig()); });
     shadow.getElementById('activity').addEventListener('change',event => replaceCategoryRules('activity',event.target.value === 'any' ? [] : [event.target.value]));
-    const chatButtons = [...shadow.querySelectorAll('[data-chat]')];
-    const pickChat = id => replaceCategoryRules('chat',id === 'any' ? [] : [id]);
-    for (const button of chatButtons) {
-      button.addEventListener('click',() => pickChat(button.dataset.chat));
-      button.addEventListener('keydown',event => {
-        if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return;
-        event.preventDefault();
-        const i = chatButtons.indexOf(button), next = chatButtons[(i+(event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? chatButtons.length-1 : 1)) % chatButtons.length];
-        pickChat(next.dataset.chat); next.focus();
-      });
-    }
+    shadow.getElementById('chat').addEventListener('change',event => replaceCategoryRules('chat',event.target.value === 'any' ? [] : [event.target.value]));
+    shadow.getElementById('chat-info-button').addEventListener('click',event => { const info = shadow.getElementById('chat-info'); info.hidden = !info.hidden; event.currentTarget.setAttribute('aria-expanded',String(!info.hidden)); });
+    shadow.getElementById('threshold').addEventListener('input',event => { if (activeRuleGroup !== 'filters') saveThreshold(activeRuleGroup,Number(event.target.value)); });
     shadow.getElementById('apply').addEventListener('click',() => {
       try {
         const draft = readForm();
@@ -1504,15 +1632,18 @@ const runCruiseControl = () => {
     shadow.getElementById('chip').setAttribute('aria-label',enabled ? `Open Cruise Control; ${hidden} hidden` : 'Open Cruise Control; filtering paused');
     const chipCount = shadow.getElementById('chip-count');
     text('chip-count',String(hidden)); chipCount.hidden = !enabled || hidden === 0;
-    shadow.getElementById('toggle-icon').src = enabled ? CC_ICONS.pause : CC_ICONS.play;
+    const toggleIcon = enabled ? 'pause' : 'play';
+    if (shadow.getElementById('toggle').dataset.icon !== toggleIcon) { shadow.getElementById('toggle').innerHTML = UI_ICONS[toggleIcon]; shadow.getElementById('toggle').dataset.icon = toggleIcon; }
     shadow.getElementById('toggle').setAttribute('aria-pressed',String(enabled));
     shadow.getElementById('toggle').setAttribute('aria-label',enabled ? 'Pause Cruise Control' : 'Resume Cruise Control');
     shadow.getElementById('status-dot').classList.toggle('paused',!enabled);
     text('status',enabled ? `Cruise Control on · ${hidden} hidden` : 'Cruise Control paused · profiles restored');
-    text('blocking-summary',enabled && hidden ? `${mismatchHidden} rule mismatch${mismatchHidden === 1 ? '' : 'es'} · ${missingHidden} awaiting details` : enabled ? 'No profiles are currently blocked.' : 'Filtering and highlights are temporarily off.');
-    text('coverage',checked+unknown ? `${checked} fully checked · ${unknown} still missing details` : networkSeen ? 'Waiting for profiles on the map.' : 'Waiting for profile information. Refresh Sniffies once after installation.');
+    const detail = !enabled ? 'Filters and highlights are off.'
+      : checked+unknown ? `${mismatchHidden} mismatch${mismatchHidden === 1 ? '' : 'es'} · ${missingHidden} awaiting details · ${checked} checked`
+      : networkSeen ? 'Waiting for profiles on the map.' : 'Waiting for profile info. Refresh Sniffies once after installing.';
+    text('status-detail',detail);
     const list = map => [...map.keys()].sort().join(', ') || 'none yet';
-    text('diagnostics',`Version: 2.0.0
+    text('diagnostics',`Version: 2.1.0
 Map pins found: ${pinCount}
 Photo cards found: ${cardCount}
 Profiles matched to loaded data: ${loadedCount}
@@ -1538,6 +1669,7 @@ Map marker classes seen: ${list(fieldDiagnostics.markerTokens)}`);
     if (event.key === PREF) { enabled = event.newValue !== 'false'; schedule(); }
     if (event.key === SETTINGS) { try { config = withoutRuleFields(core.sanitizeConfig(JSON.parse(event.newValue))); fillForm(); schedule(); } catch {} }
     if (event.key === RULES) { try { ruleGroups = core.sanitizeRuleGroups(JSON.parse(event.newValue)); renderRuleBuilder(); schedule(); } catch {} }
+    if (event.key === THRESHOLD) { try { thresholds = sanitizeThresholds(JSON.parse(event.newValue)); renderModeHint(); schedule(); } catch {} }
     if (event.key === PREFERENCE_RANGES) { try { preferenceRanges = sanitizePreferenceRanges(JSON.parse(event.newValue)); fillForm(activeFormConfig()); schedule(); } catch {} }
   });
   window.addEventListener('offline',invalidatePresence);

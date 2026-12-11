@@ -36,6 +36,22 @@ function createComfortCore() {
     const text = normalize(String(value ?? '').replace(/([a-z])([A-Z])/g,'$1 $2')).replace(/[’‘'"`]/g,'').replace(/[_:]+/g,' ').replace(/\s+/g,' ').trim();
     return text.length >= 1 && text.length <= 60 ? text : '';
   }
+  // Sniffies groups some tags under categories shown on the left of its picker
+  // (e.g. Fetishes: Body, Clothing, Underwear). A tag may arrive as "Body-Armpits"
+  // or "Armpits"; both are the same option, listed under the Body section.
+  const knownCategories = ['body','clothing','underwear'];
+  const tagAliases = {'mutual play':'mutual'};
+  const labelSink = [];
+  function parseTag(raw, categories = knownCategories) {
+    const text = String(raw ?? '').replace(/\s+/g,' ').trim();
+    let category = '', rest = text;
+    const m = text.match(/^([A-Za-z][A-Za-z ]{1,20}?)\s*[-:]\s*(.+)$/);
+    if (m && categories.includes(m[1].toLowerCase())) { category = m[1].toLowerCase(); rest = m[2]; }
+    let key = valueKey(rest.replace(/-/g,' '));
+    key = tagAliases[key] || key;
+    const label = rest.replace(/-/g,' ').replace(/\s+/g,' ').trim();
+    return key ? {key,label:label.slice(0,60),category} : null;
+  }
   const fieldKey = value => String(value ?? '').toLowerCase().replace(/[^a-z0-9]/g,'');
   function attributeForTitle(title) {
     const t = valueKey(title).replace(/^my /,'');
@@ -49,8 +65,10 @@ function createComfortCore() {
     const out = new Set();
     for (const raw of values) {
       if (typeof raw !== 'string') continue;
-      const v = valueKey(raw);
+      const tag = parseTag(raw);
+      const v = tag?.key;
       if (!v) continue;
+      if (labelSink.length < 2000) labelSink.push({attribute:key,raw});
       if (attribute.fixed) {
         if (/\bhost/.test(v)) out.add('host');
         if (/\btravel/.test(v)) out.add('travel');
@@ -62,7 +80,7 @@ function createComfortCore() {
     const [kind,key,...rest] = String(attribute).split(':');
     if (kind !== 'attr' || !attributeByKey.has(key) || rest.length !== 1) return false;
     const value = rest[0];
-    if (valueKey(value) !== value) return false;
+    if (!value || valueKey(value) !== value || value.length > 60) return false;
     const fixed = attributeByKey.get(key).fixed;
     return !fixed || fixed.some(([id]) => id === value);
   }
@@ -307,7 +325,12 @@ function createComfortCore() {
     for (const key of Object.keys(groups)) {
       if (!Array.isArray(value[key])) continue;
       const seen = new Set();
-      for (const item of value[key].slice(0,300)) {
+      for (let item of value[key].slice(0,300)) {
+        if (item && typeof item.attribute === 'string' && item.attribute.startsWith('attr:')) {
+          const [,key,...value] = item.attribute.split(':');
+          const tag = parseTag(value.join(':'));
+          if (tag) item = {condition:item.condition,attribute:`attr:${key}:${tag.key}`};
+        }
         if (!item || !['has','not'].includes(item.condition) || !(valid.has(item.attribute) || validAttributeRule(item.attribute))) continue;
         const id = `${item.condition}:${item.attribute}`;
         if (!seen.has(id)) { seen.add(id); groups[key].push({condition:item.condition,attribute:item.attribute}); }
@@ -478,7 +501,8 @@ function createComfortCore() {
   function isSniffiesURL(value, base = 'https://sniffies.com/') {
     try { const url = new URL(value,base);return /^(https:|wss:)$/.test(url.protocol) && (url.hostname === 'sniffies.com' || url.hostname.endsWith('.sniffies.com')); } catch { return false; }
   }
-  return {valueKey,attributeForTitle,attributeValues,validAttributeRule,profileAttributes,attributeByKey,activityChoices,chatChoices,chatStatusFromTokens,chatStatusFromRecord,attributePatch,normalize,validId,comfortOptions,comfortValues,displayComfort,bodies,positions,activityOptions,ruleAttributes,ranges,defaults,sanitizeConfig,sanitizeFavorites,profilePath,routeProfileId,sanitizeRuleGroups,rulesFromConfig,ruleValue,ruleMatches,evaluateRuleSet,scoreRules,scoreRanges,combineScores,comfortValue,profilePatch,recordsFrom,presence,evaluate,matchesPosition,positionFromIcons,toCanonical,displayValue,displayPatch,parsePayload,isSniffiesURL};
+  const drainLabels = () => labelSink.splice(0);
+  return {parseTag,drainLabels,knownCategories,valueKey,attributeForTitle,attributeValues,validAttributeRule,profileAttributes,attributeByKey,activityChoices,chatChoices,chatStatusFromTokens,chatStatusFromRecord,attributePatch,normalize,validId,comfortOptions,comfortValues,displayComfort,bodies,positions,activityOptions,ruleAttributes,ranges,defaults,sanitizeConfig,sanitizeFavorites,profilePath,routeProfileId,sanitizeRuleGroups,rulesFromConfig,ruleValue,ruleMatches,evaluateRuleSet,scoreRules,scoreRanges,combineScores,comfortValue,profilePatch,recordsFrom,presence,evaluate,matchesPosition,positionFromIcons,toCanonical,displayValue,displayPatch,parsePayload,isSniffiesURL};
 }
 
 

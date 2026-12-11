@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Cruise Control",
   "short_name": "Cruise Control",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "minimum_chrome_version": "111",
   "description": "Private map filters, favorites and match highlights. Works with Sniffies. Not affiliated with Sniffies.",
   "permissions": ["storage"],

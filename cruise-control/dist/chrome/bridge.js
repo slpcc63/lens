@@ -1,4 +1,4 @@
-// Cruise Control 2.0.0 — page-side observer.
+// Cruise Control 2.1.0 — page-side observer.
 // This is the only part of Cruise Control that runs in the page's own JavaScript world.
 // It reads copies of the responses the page already receives and hands the text
 // to the extension's private side (filter.js). It makes no requests, never

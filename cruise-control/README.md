@@ -6,4 +6,4 @@ Run `python3 build.py`, then use:
 
 Source is `src/` only. `brand/` holds the icon art and previews, `scripts/` the icon tools, `tests/` the browser and core suites, and `QA-RESULTS.md` the latest results.
 
-The older `work/` pipeline and root `sniffies-comfort-filter.user.js` (Lens 1.5.0) are left untouched for the Codex branches; this folder supersedes them for the extension.
+Note: the older `work/` pipeline and root `sniffies-comfort-filter.user.js` (Lens 1.5.0) are left untouched for the Codex branches; this folder supersedes them for the extension.

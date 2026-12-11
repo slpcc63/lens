@@ -7,21 +7,21 @@ PASS  CC-001 1 hour widens the window
 PASS  CC-001 Any time / offline removes the online predicate
 PASS  CC-001 selection persists across reload; global Reset restores Any
 PASS  CC-004 chips come from observed data (no hardcoded list)
-PASS  CC-003..009 one reusable component renders all seven groups
+PASS  CC-003..009 all seven attributes present (chips: Location, Looking for, Into; builders: Expression, Fetishes, Kinks, Interaction)
 PASS  Within a group: OR (Friends or Right Now)
 PASS  Missing attribute follows missing-details setting (shown by default)
 PASS  Between groups: AND (Looking for + Kinks Leather)
 PASS  Explicitly empty attribute ([]) is a mismatch, not missing
 PASS  Missing details = hide hides profiles lacking the field
-PASS  Group Clear removes only that predicate
+PASS  Removing a rule (×) removes only that predicate
 PASS  Chips are keyboard operable (Space toggles, focus kept)
 PASS  Chip selections persist across reload
 PASS  CC-003 Location offers Host / Travel and filters
 PASS  Profile rows (DOM) feed values and vocabulary
-PASS  CC-010 chat control is a 3-state radio group
+PASS  CC-010 chat control is a 3-option dropdown next to Online status
 PASS  CC-010 With history: hides confirmed absent; unknown stays (show policy)
 PASS  CC-010 DOM class token counts as present (marker e has chat-history class)
-PASS  CC-010 Without history: hides confirmed present only; arrow keys move selection
+PASS  CC-010 Without history: hides confirmed present only
 PASS  CC-010 native chat indicator untouched
 PASS  CC-002 one Lens star per profile despite nested/sibling profile-* elements
 PASS  CC-002 repeated renders/mutations do not add stars
@@ -37,7 +37,13 @@ PASS  CC-012 both Top and Bottom gives dual ring
 PASS  Performance: no DOM mutations by Lens while idle
 PASS  Regression: pause restores everything and removes rings
 PASS  Regression: body type checkbox still filters
+PASS  Tags: Age-Play / Age Play and Body-Armpits / Armpits are one option each; Body is a section
+PASS  Fetish Has matches both tag spellings; Doesn’t have excludes
+PASS  Fetish search narrows the option list
+PASS  Threshold: shown only on Top/Bottom, default 75%, adjustable, saved
+PASS  Tabs: one line each, equal height
+PASS  Floating button can be dragged (mouse) and keeps its spot after reload
 PASS  No page errors during run
 PASS  Responsive: panel fits a 375x667 phone viewport and scrolls
 
-40 passed, 0 failed
+46 passed, 0 failed

@@ -1,3 +1,16 @@
+# Cruise Control 2.1.0: fixes and panel redesign (Dec 11 feedback)
+
+- **Drag fixed.** The floating button moves again. In 2.0 the larger dial picture inside it was being dragged as an image, which cancelled the move. It also stays put after a reload.
+- **Match threshold.** Top and Bottom Preferences now say "Highlights profiles matching more than 75% of these with a cyan (violet) ring", with a "Match above" slider (50–95%, steps of 5) saved separately for each tab. The scoring is unchanged; only the cut-off is now yours.
+- **Categories and duplicate tags.** In long lists such as Fetishes, Body, Clothing and Underwear are now sections of the option list (grouped in the dropdown), not part of the option name. "Body-Armpits" and "Armpits" are one option and match either spelling; so are "Age-Play" and "Age Play", and "Mutual" and "Mutual Play". Saved rules and seen options are converted automatically.
+- **Panel layout**, top to bottom: header (PRIVATE MAP FILTERS, Cruise Control, plain grey Pause, Settings, Help and Close icons); a one-line status with a small detail line; Favorites; tabs (one line, equal height) with a short description; Online status and Chat history dropdowns side by side; Ranges (folds); Body type and Role / position as compact tap chips; Profile details (Location, Looking for and Into chips, plus Expression); Comfort levels; Fetishes, Kinks and Interaction (each folds and shows a count); then Reset and Apply filters.
+- **Expression, Comfort levels, Fetishes, Kinks, Interaction** all use the Comfort levels pattern: Has / Doesn't have, an option, and +. The long lists add a search box, and active rules show as removable pills under each one.
+- **Look.** Flat dark surfaces (#0F111A base, #161926 cards, #1E2233 inputs) with borders only for focus. The blue-violet gradient is kept for Apply filters alone.
+- Chat-history help moved behind a small "?" next to its label.
+- Filtering and scoring rules, Reset and Apply are unchanged. Every Filters option is also in Top and Bottom Preferences.
+
+---
+
 # Cruise Control 2.0.0: new name and branding
 
 - **Renamed** from Lens to Cruise Control everywhere: extension name, toolbar title, popup, panel, help, accessibility labels, diagnostics. "BRAND TBD" and every Doxle name are gone. The description says "Works with Sniffies. Not affiliated with Sniffies."

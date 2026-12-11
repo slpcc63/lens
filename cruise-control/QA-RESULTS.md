@@ -1,10 +1,10 @@
-# Cruise Control 2.0.0: QA results, December 9, 2026
+# Cruise Control 2.1.0: QA results, December 11, 2026
 
-2.0.0 is 1.7.0 renamed and rebranded, built for every browser by `build.py`. Re-run on December 9 after the last change:
-- `dist/chrome` as a real unpacked extension: **40 passed, 0 failed**.
-- `dist/cruise-control.user.js` injected into the page the way Userscripts does (page world, localStorage): **40 passed, 0 failed**. This ran in Chrome, not Safari.
+Re-run after the Dec 11 fixes and redesign (the suite now has 46 checks: the earlier 40, updated for the new controls, plus tag merging, categories, fetish Has / Doesn't have, search, the threshold slider, tab layout and dragging):
+- `dist/chrome` as a real unpacked extension: **46 passed, 0 failed**.
+- `dist/cruise-control.user.js` injected into the page the way Userscripts does: **46 passed, 0 failed** (in Chrome, not Safari).
 - Core logic suite: **90 passed, 0 failed**.
-- `dist/firefox`: manifest built to Mozilla's documented requirements (page-world content scripts need Firefox 128; `data_collection_permissions` set to none). **Not run in Firefox or linted with web-ext**: installing web-ext was blocked in this environment.
+- Firefox: not run (see 2.0.0 notes).
 
 **Build:** `src/`, packaged by `build.py` into `dist/`. SHA-256 in `SHA256SUMS.txt`. Git: slpcc63/lens branch `claude/cruise-control-1.7.0`, folder `cruise-control/`.
 **Browser:** Chrome for Testing 158, headless, real unpacked MV3 extension (`--load-extension`). Distribution method tested: unpacked only.
