@@ -1,11 +1,10 @@
-# Cruise Control 2.2.0: QA results, December 11, 2026
+# Cruise Control 2.3.0: QA results, December 11, 2026
 
-2.2.0 run (layout round 3). The suite has 53 checks: the 2.1 checks, updated for combo boxes and segmented controls, plus the shown/filtered badge, tapping a segment again to clear it, ranges applying by themselves, the section layout and indent, the pin icons (visiting, profile type, photo) and Form Builder:
-- `dist/chrome` as a real unpacked extension: **53 passed, 0 failed**.
-- `dist/cruise-control.user.js` injected into the page the way Userscripts does: **53 passed, 0 failed** (in Chrome, not Safari).
-- Core logic suite: **94 passed, 0 failed** (adds account fields, pin signals and one-point-per-group scoring).
-- Firefox: not run (see 2.0.0 notes).
-- The new pin-icon fields were tested against made-up icon names on the mock page only. Sniffies' real icon names are still unknown; Technical status lists them.
+2.3.0 run (drawer rebuilt from the Dec 11 design handoff). There are 55 browser checks, rewritten for the new controls, plus full-form grouping, the builder's starters, picker placement, group order, the cross-tab Undo and Reset clearing only the current tab:
+- `dist/chrome` as a real unpacked extension: **55 passed, 0 failed**.
+- `dist/cruise-control.user.js` injected the way Userscripts does: **55 passed, 0 failed** (in Chrome, not Safari).
+- Core logic: **94 passed, 0 failed**.
+- Firefox: not run. Pin-icon names are still guesses, checked only on the practice page.
 
 **Build:** `src/`, packaged by `build.py` into `dist/`. SHA-256 in `SHA256SUMS.txt`. Git: slpcc63/lens branch `claude/cruise-control-1.7.0`, folder `cruise-control/`.
 **Browser:** Chrome for Testing 158, headless, real unpacked MV3 extension (`--load-extension`). Distribution method tested: unpacked only.

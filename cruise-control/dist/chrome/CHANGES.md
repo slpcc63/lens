@@ -1,3 +1,18 @@
+# Cruise Control 2.3.0: drawer rebuilt from the Dec 11 design handoff
+
+See docs/drawer-handoff-checklist.md for each handoff item marked pass, fixed or open. In short:
+- **Light drawer.** A light surface with one blue accent, slim edge and modest shadow. The floating dial has no square backplate.
+- **Header:** Cruise Control, then PRIVATE MAP FILTERS and "N profiles shown · N filtered". The Favorites row shows its count and "Filters active". The Settings icon is now sliders.
+- **Status & account:** Online status and Chat history dropdowns on one row; Require photos switch and Host / Travel chips; Profile type (Verified / Anonymous / Registered); Visiting (Visiting / Not visiting). Everything starts unset, with no "Any" options.
+- **Form builder (trial):** a "Profile & preferences" card holds the "Add a filter…" picker (Filters tab only) and a hint line. Position and Age are the starters. Quiet "Who they are" and "What they want" subheads appear, in fixed order.
+- **Full form:** Status & account stays open. "Who they are" and "What they want" are accordions, collapsed by default, each with "N active".
+- **Match tabs:** a ring-colored helper line, then "Highlight above", the slider and the percentage shown once.
+- **Pills:** two rows, then "+N more". Removing a field that a Match tab uses says so and offers Undo.
+- **Reset** clears the current tab only. Done closes the drawer.
+- Positions now use Sniffies' order and wording. Expression moved to "Who they are". Require photos replaces "Has photo yes/no", and any saved "No photo" rule is dropped.
+
+---
+
 # Cruise Control 2.2.0: layout round 3 (Dec 11 feedback, second set)
 
 - **One combo box per field.** Every option field is a single box: type to narrow the list, or tap to see it all. Long lists stay grouped by Sniffies' sections (Body, Clothing...). Picking applies at once (no + button). Body type, Role / position, Profile type, Host / travel, Looking for and Into toggle values on and off. Comfort levels, Expression, Fetishes, Kinks and Interaction add Has / Doesn't have. When a field isn't being used, it shows only what's chosen.

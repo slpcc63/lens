@@ -25,7 +25,7 @@ function createComfortCore() {
   // CC-010: chat history is a filter value, not message content.
   const chatChoices = [['any','Any'],['with','With history'],['without','Without history']];
   // 2.2: account fields read from the record (unverified field names) or the map pin's icons.
-  const profileTypes = [['verified','Verified'],['registered','Registered'],['anonymous','Anonymous']];
+  const profileTypes = [['verified','Verified'],['anonymous','Anonymous'],['registered','Registered']];
   const ruleAttributes = [
     ...comfortOptions.map(([id,label]) => [`comfort:${id}`,label]),
     ...bodies.map(([id,label]) => [`body:${id}`,`Body: ${label}`]),

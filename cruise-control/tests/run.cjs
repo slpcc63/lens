@@ -56,37 +56,51 @@ const check = (c, m) => { if (!c) throw new Error(m); };
     await b.locator('.combo-input').click(); await b.locator('.combo-input').fill(label.slice(0, 3));
     await b.locator('.combo-option').filter({ hasText: new RegExp('^' + label + '$') }).click(); await wait();
   };
-  const seg = (d, v) => sh(`[data-seg="${d}"] [data-value="${v}"]`);
-  const segValue = d => sh(`[data-seg="${d}"] [aria-checked="true"]`).getAttribute('data-value');
-  const pick = async (d, label) => { const b = sh(`[data-builder="${d}"]`); await b.locator('.combo-input').click(); await b.locator('.combo-option').filter({ hasText: new RegExp('^' + label + '$') }).click(); await sh('#status').click(); await wait(); };
-  const options = async d => { const b = sh(`[data-builder="${d}"]`); await b.locator('.combo-input').click(); const t = await b.locator('.combo-option').allTextContents(); await sh('#status').click(); return t; };
-  const chosen = d => sh(`[data-builder="${d}"] .rule-row`).allTextContents();
+  const openFold = d => sh(`[data-builder="${d}"]`).evaluate(el => { const x = el.closest('details'); if (x && !x.open) x.open = true; });
+  // Status fields: dropdowns (Online status, Chat history), a switch (Require photos), chips (Visiting).
+  const seg = (d, v) => ({ click: async () => {
+    if (d === 'activity' || d === 'chat') { const el = sh(`[data-select="${d}"]`); await el.selectOption((await el.inputValue()) === v ? '' : v); }
+    else if (d === 'photo') await sh('.switch').click();
+    else await sh(`[data-chips="${d}"] [data-value="${v}"]`).click();
+  } });
+  const segValue = async d => { const v = await sh(`[data-select="${d}"]`).inputValue(); return v || 'none'; };
+  const pick = async (d, label) => {
+    if (await sh(`[data-chips="${d}"]`).count()) { await sh(`[data-chips="${d}"] .chip`).filter({ hasText: new RegExp('^' + label + '$') }).click(); await wait(); return; }
+    await openFold(d); const b = sh(`[data-builder="${d}"]`); await b.locator('.combo-input').click(); await b.locator('.combo-option').filter({ hasText: new RegExp('^' + label + '$') }).click(); await sh('.card-title').first().click(); await wait();
+  };
+  const options = async d => {
+    if (await sh(`[data-chips="${d}"]`).count()) return sh(`[data-chips="${d}"] .chip`).allTextContents();
+    await openFold(d); const b = sh(`[data-builder="${d}"]`); await b.locator('.combo-input').click(); const t = await b.locator('.combo-option').allTextContents(); await sh('.card-title').first().click(); return t;
+  };
+  const chosen = async d => (await sh(`[data-chips="${d}"]`).count()) ? sh(`[data-chips="${d}"] .chip[aria-pressed="true"]`).allTextContents() : sh(`[data-builder="${d}"] .rule-row`).allTextContents();
   const removeRule = async (domain, text) => { await sh(`[data-builder="${domain}"] .rule-row`).filter({ hasText: text }).locator('.rule-remove').click(); await wait(); };
-  const reset = async () => { await openPanel(); await sh('#reset').click(); await wait(200); };
+  // Reset now clears only the current tab, so clear all three.
+  const resetAll = async () => { for (const g of ['top', 'bottom', 'filters']) { await sh(`[data-rule-group="${g}"]`).click(); await sh('#reset').click(); } await wait(200); };
+  const reset = async () => { await openPanel(); await resetAll(); };
   await boot();
   await test('Extension loads with no page errors', async () => check(errors.length === 0, errors.join('; ')));
   await test('Regression: default rule hides PNP profile only', async () => { const v = await vis(); check(!v.d && v.a && v.b && v.c && v.e, JSON.stringify(v)); });
 
   // CC-001
-  await test('CC-001 Online is a segmented control: Any, On, 10m, 30m, 1h', async () => {
+  await test('CC-001 Online status is a dropdown: Online, 10 min, 30 min, 1 hr (unset by default)', async () => {
     await openPanel();
-    const opts = await sh('[data-seg="activity"] button').allTextContents();
-    check(JSON.stringify(opts) === JSON.stringify(['Any','On','10m','30m','1h']), JSON.stringify(opts));
-    check(await segValue('activity') === 'any', 'default not any');
+    const opts = await sh('[data-select="activity"] option').allTextContents();
+    check(JSON.stringify(opts) === JSON.stringify(['Choose status…','Online','10 min','30 min','1 hr']), JSON.stringify(opts));
+    check(await segValue('activity') === 'none', 'something chosen by default');
   });
   await test('CC-001 10 minutes hides profiles seen longer ago, immediately', async () => {
     await seg('activity','10').click(); await wait();
     const v = await vis(); check(v.a && !v.b && !v.c && v.e, JSON.stringify(v));
   });
   await test('CC-001 1 hour widens the window', async () => { await seg('activity','60').click(); await wait(); const v = await vis(); check(v.a && v.b && !v.c, JSON.stringify(v)); });
-  await test('CC-001 Any time / offline removes the online predicate', async () => { await seg('activity','any').click(); await wait(); const v = await vis(); check(v.a && v.b && v.c && v.e, JSON.stringify(v)); });
+  await test('CC-001 tapping the chosen value again removes the online predicate (no Any option)', async () => { await seg('activity','60').click(); await wait(); const v = await vis(); check(v.a && v.b && v.c && v.e, JSON.stringify(v)); });
   await test('CC-001 selection persists across reload; global Reset restores Any', async () => {
     await seg('activity','30').click(); await wait(300);
     await boot(); await openPanel();
     check(await segValue('activity') === '30', 'not persisted');
     check(!(await vis()).c, 'not applied after reload');
-    await sh('#reset').click(); await wait();
-    check(await segValue('activity') === 'any', 'reset did not restore');
+    await resetAll();
+    check(await segValue('activity') === 'none', 'reset did not clear');
     check((await vis()).c, 'reset did not unhide');
   });
 
@@ -99,9 +113,9 @@ const check = (c, m) => { if (!c) throw new Error(m); };
   });
   await test('CC-003..009 all seven attributes present (chips: Location, Looking for, Into; builders: Expression, Fetishes, Kinks, Interaction)', async () => {
     const chips = await sh('[data-builder^="attr:"][data-kind="multi"]').evaluateAll(els => els.map(e => e.dataset.builder));
-    const builders = await sh('[data-builder^="attr:"][data-kind="rule"]').evaluateAll(els => els.map(e => e.dataset.builder));
-    check(JSON.stringify(chips) === JSON.stringify(['attr:location','attr:lookingfor','attr:into']), JSON.stringify(chips));
-    check(JSON.stringify(builders) === JSON.stringify(['attr:expression','attr:fetishes','attr:kinks','attr:interaction']), JSON.stringify(builders));
+    const builders = await sh('[data-builder^="attr:"][data-kind="rule"]').evaluateAll(els => els.map(e => e.dataset.builder).sort());
+    check(JSON.stringify(chips) === JSON.stringify(['attr:lookingfor','attr:into']) && await sh('[data-chips="attr:location"]').count() === 1, JSON.stringify(chips));
+    check(JSON.stringify(builders) === JSON.stringify(['attr:expression','attr:fetishes','attr:interaction','attr:kinks']), JSON.stringify(builders));
   });
   await test('Within a group: OR (Friends or Right Now)', async () => {
     await pick('attr:lookingfor','Friends'); await pick('attr:lookingfor','Right Now');
@@ -135,7 +149,7 @@ const check = (c, m) => { if (!c) throw new Error(m); };
     await boot(); await openPanel();
     const pressed = await chosen('attr:lookingfor');
     check(pressed.sort().join() === 'Dates,Friends,Right Now', JSON.stringify(pressed));
-    await sh('#reset').click(); await wait();
+    await resetAll();
     check((await sh('[data-builder^="attr:"] .rule-row').count()) === 0, 'reset left picks');
   });
   await test('CC-003 Location offers Host / Travel and filters', async () => {
@@ -145,31 +159,32 @@ const check = (c, m) => { if (!c) throw new Error(m); };
     let v = await vis(); check(v.a && !v.b, JSON.stringify(v));
     await pick('attr:location','Travel');
     v = await vis(); check(v.a && v.b, 'host OR travel: ' + JSON.stringify(v));
-    await sh('#reset').click(); await wait();
+    await resetAll();
   });
   await test('Profile rows (DOM) feed values and vocabulary', async () => {
     await closePanel();
     await page.evaluate(id => { document.getElementById('profile-area').innerHTML = `<app-profile><div id="profile-${id}"><profile-cruiser-stats-row><div class="profile-cruiser-stats-row-title">Expression</div><profile-cruiser-stats-badge>Masc</profile-cruiser-stats-badge><profile-cruiser-stats-badge>  masc </profile-cruiser-stats-badge></profile-cruiser-stats-row><profile-cruiser-stats-row><div class="profile-cruiser-stats-row-title">My Fetishes</div><profile-cruiser-stats-badge>Feet</profile-cruiser-stats-badge></profile-cruiser-stats-row></div></app-profile>`; }, I.e);
     await wait(900); await openPanel();
-    const listOf = async d => { const b = sh(`[data-builder="${d}"]`); await b.evaluate(el => { const x = el.closest('details'); if (x) x.open = true; }); await b.locator('.combo-toggle').click(); const t = await b.locator('.combo-option').allTextContents(); await sh('#status').click(); return t; };
+    const listOf = async d => { const b = sh(`[data-builder="${d}"]`); await b.evaluate(el => { const x = el.closest('details'); if (x) x.open = true; }); await b.locator('.combo-toggle').click(); const t = await b.locator('.combo-option').allTextContents(); await sh('.card-title').first().click(); return t; };
     const expr = await listOf('attr:expression');
     const fet = await listOf('attr:fetishes');
     check(expr.join() === 'Masc' && fet.includes('Feet'), JSON.stringify({expr, fet}));
     await addRule('attr:expression','Masc');
     const v = await vis(); check(v.e, 'e should match masc');
-    await sh('#reset').click(); await wait(); await closePanel();
+    await resetAll(); await closePanel();
     await page.evaluate(() => document.getElementById('profile-area').textContent = ''); await wait();
   });
 
   // CC-010
-  await test('CC-010 Chat History is a segmented control (Any / Yes / No) under Online', async () => {
+  await test('CC-010 Chat history is a dropdown beside Online status (Row 1)', async () => {
     await openPanel();
-    const labels = await sh('[data-seg="chat"] button').allTextContents();
-    check(labels.join('|') === 'Any|Yes|No', labels.join('|'));
-    check(await segValue('chat') === 'any', 'any not default');
-    const order = await sh('[data-section="now"] [data-field]').evaluateAll(els => els.map(e => e.dataset.field));
+    const labels = await sh('[data-select="chat"] option').allTextContents();
+    check(labels.join('|') === 'Choose history…|With history|Without history', labels.join('|'));
+    check(await segValue('chat') === 'none', 'something chosen by default');
+    const order = await sh('[data-group="status"] [data-field]').evaluateAll(els => els.map(e => e.dataset.field));
     check(order.slice(0, 2).join() === 'online,chat', JSON.stringify(order));
-    await sh('[data-info="chat"]').click(); check((await sh('#info-chat').textContent()).includes('never read'), 'info text'); await sh('[data-info="chat"]').click();
+    const on = await sh('[data-select="activity"]').boundingBox(), ch = await sh('[data-select="chat"]').boundingBox();
+    check(Math.abs(on.y - ch.y) < 3 && ch.x > on.x + on.width - 1, 'Online and Chat history not on one row ' + JSON.stringify({ on, ch }));
   });
   await test('CC-010 With history: hides confirmed absent; unknown stays (show policy)', async () => {
     await seg('chat','with').click(); await wait();
@@ -183,7 +198,7 @@ const check = (c, m) => { if (!c) throw new Error(m); };
   await test('CC-010 Without history: hides confirmed present only', async () => {
     await seg('chat','without').click(); await wait();
     const v = await vis(); check(!v.a && v.b && v.c && !v.e, JSON.stringify(v));
-    await seg('chat','any').click(); await wait();
+    await seg('chat','without').click(); await wait();
     const w = await vis(); check(w.a && w.b && w.c && w.e, 'any did not restore');
   });
   await test('CC-010 native chat indicator untouched', async () => {
@@ -282,25 +297,25 @@ const check = (c, m) => { if (!c) throw new Error(m); };
     check(Object.values(v).every(Boolean) && rings === 0, JSON.stringify({ v, rings }));
     await sh('#toggle').click(); await wait();
     check(!(await vis()).c, 'resume did not refilter');
-    await sh('#reset').click(); await wait();
+    await resetAll();
   });
   await test('Regression: body type checkbox still filters', async () => {
     await pick('body','Slim');
     const v = await vis(); check(!v.a && !v.e, JSON.stringify(v));
-    await sh('#reset').click(); await wait();
+    await resetAll();
   });
   // Dec 11 feedback
   await test('Tags: Age-Play / Age Play and Body-Armpits / Armpits are one option each; Body is a section', async () => {
     await sh('[data-builder="attr:fetishes"] .combo-toggle').click();
     const groups = await sh('[data-builder="attr:fetishes"] .combo-list [role="group"]').evaluateAll(g => g.map(x => x.querySelector('.combo-group').textContent.replace(/^./, c => c.toUpperCase()).replace(/^(\w)(\w*)$/, (m, a, b) => a + b.toLowerCase()) + ':' + [...x.querySelectorAll('[role="option"]')].map(o => o.textContent).join('/')));
-    await sh('#status').click();
+    await sh('.card-title').first().click();
     check(JSON.stringify(groups) === JSON.stringify(['Body:Armpits','Other:Age Play/Feet']), JSON.stringify(groups));
   });
   await test('Fetish Has matches both tag spellings; Doesn’t have excludes', async () => {
     await addRule('attr:fetishes','Armpits'); let v = await vis(); check(v.a && v.b && !v.c, 'has armpits ' + JSON.stringify(v));
     await addRule('attr:fetishes','Age Play','not'); v = await vis(); check(!v.a && v.b && !v.c, 'not age play ' + JSON.stringify(v));
-    check((await chosen('attr:fetishes')).length === 2 && await sh('[data-count="section:want"]').textContent() === '2', 'counts: ' + await sh('[data-count="section:want"]').textContent());
-    await sh('#reset').click(); await wait();
+    check((await chosen('attr:fetishes')).length === 2 && await sh('[data-count="section:want"]').textContent() === '2 active', 'counts: ' + await sh('[data-count="section:want"]').textContent());
+    await resetAll();
   });
   await test('Combo box: typing filters the list; arrows + Enter pick and apply at once', async () => {
     const b = sh('[data-builder="attr:fetishes"]'), input = b.locator('.combo-input');
@@ -315,8 +330,8 @@ const check = (c, m) => { if (!c) throw new Error(m); };
     check(!(await vis()).c, 'not applied at once');
     await input.click(); await page.keyboard.type('age'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); await wait();
     check((await chosen('attr:fetishes')).join().includes('Age Play'), 'arrow pick: ' + JSON.stringify(await chosen('attr:fetishes')));
-    await sh('#status').click();
-    await sh('#reset').click(); await wait();
+    await sh('.card-title').first().click();
+    await resetAll();
   });
   await test('Combo box: typing is not swallowed by page keyboard handlers', async () => {
     await page.evaluate(() => { window.__keysSeen = 0; document.addEventListener('keydown', e => { window.__keysSeen++; if (e.key.length === 1) e.preventDefault(); }); });
@@ -329,7 +344,8 @@ const check = (c, m) => { if (!c) throw new Error(m); };
   await test('Threshold: shown only on Top/Bottom, default 75%, adjustable, saved', async () => {
     check(await sh('#threshold-row').isHidden(), 'slider visible on Filters');
     await sh('[data-rule-group="top"]').click(); await wait(100);
-    check(await sh('#threshold-row').isVisible() && (await sh('#mode-hint').textContent()).includes('75%'), 'no 75% on Top');
+    check(await sh('#threshold-row').isVisible() && await sh('#threshold-value').textContent() === '75%' && (await sh('#mode-hint').textContent()) === 'Adds a cyan ring. Does not hide profiles.', 'Top helper / 75%');
+    check(!(await sh('#mode-hint').textContent()).includes('%'), '75% repeated above the slider');
     await pick('attr:lookingfor','Friends');
     await addRule('attr:kinks','Leather');
     await pick('body','Slim'); await wait(300);
@@ -337,42 +353,55 @@ const check = (c, m) => { if (!c) throw new Error(m); };
     check(await pref() === null, 'a (2 of 3 = 67%) ringed at 75%');
     await sh('#threshold').fill('60'); await wait(300);
     check(await pref() === 'top', 'a not ringed at 60%');
-    check((await sh('#mode-hint').textContent()).includes('60%'), 'hint not updated');
+    check(await sh('#threshold-value').textContent() === '60%', 'readout not updated');
     await boot(); await openPanel(); await sh('[data-rule-group="top"]').click(); await wait(100);
     check(await sh('#threshold').inputValue() === '60', 'threshold not saved');
-    await sh('#threshold').fill('75'); await sh('#reset').click(); await wait();
+    await sh('#threshold').fill('75'); await resetAll();
   });
   await test('Badge counts profiles still showing; panel says shown / filtered', async () => {
     await sh('[data-rule-group="filters"]').click(); await wait();
     check(await sh('#chip-count').textContent() === '4', 'badge ' + await sh('#chip-count').textContent() + ' ' + await page.evaluate(() => localStorage.getItem('sniffies-comfort-filter.rules.v1') + localStorage.getItem('sniffies-comfort-filter.settings.v2')));
-    check(await sh('#status').textContent() === '4 shown · 1 filtered', await sh('#status').textContent());
-    check((await sh('#status-detail').textContent()).includes('1 didn’t match'), await sh('#status-detail').textContent());
+    check(await sh('#status').textContent() === '4 profiles shown · 1 filtered', await sh('#status').textContent());
+    check((await sh('#status').getAttribute('title')).includes('1 didn’t match'), await sh('#status').getAttribute('title'));
+    check(await sh('#filter-state').textContent() === 'Filters active', 'filter state');
   });
-  await test('Segmented: tapping the chosen value again clears it', async () => {
+  await test('Unset by default; no "Any" option; choosing the placeholder clears', async () => {
+    const holders = await sh('.combo-input').evaluateAll(els => els.map(e => e.placeholder));
+    const chips = await sh('.chip').allTextContents();
+    check(!chips.includes('Any') && !holders.some(p => /\bany\b/i.test(p)), JSON.stringify({ chips, holders }));
     await seg('activity','10').click(); await wait(); check(await segValue('activity') === '10', 'not set');
-    await seg('activity','10').click(); await wait(); check(await segValue('activity') === 'any', 'not cleared');
+    await seg('activity','10').click(); await wait(); check(await segValue('activity') === 'none', 'not cleared');
   });
   await test('Ranges apply by themselves (no Apply button); Done closes', async () => {
     check(await sh('#apply').textContent() === 'Done', 'footer button: ' + await sh('#apply').textContent());
+    await sh('[data-section="who"]').evaluate(d => d.open = true);
     await sh('#age-min').fill('35'); await wait(1100);
     let v = await vis(); check(!v.a && !v.b && !v.c && !v.e, 'age min not applied ' + JSON.stringify(v));
     await sh('#age-min').fill(''); await sh('#age-min').press('Enter'); await wait();
     v = await vis(); check(v.a && v.b && v.c && v.e, 'clearing did not restore ' + JSON.stringify(v));
     await sh('#apply').click(); await wait(); check(await sh('#panel').isHidden(), 'Done did not close'); await openPanel();
   });
-  await test('Sections: Who they are / What they want hold the agreed fields, headings less indented than labels', async () => {
-    const titles = await sh('[data-section] > summary .section-name').allTextContents();
-    check(titles.join('|') === 'Activity|Who they are|What they want', titles.join('|'));
+  await test('Full form: Status & account open; Who they are / What they want collapsed, same order as builder', async () => {
+    await boot(); await openPanel();
+    check(await sh('.card-title').first().textContent() === 'Status & account', 'status card');
+    const status = await sh('[data-group="status"] [data-field]').evaluateAll(els => els.map(e => e.dataset.field));
+    check(status.join() === 'online,chat,photo,location,ptype,visiting', 'status ' + status);
+    check((await sh('.acc-title').allTextContents()).join('|') === 'Who they are|What they want', 'groups');
+    check(await sh('[data-section="who"]').evaluate(d => !d.open) && await sh('[data-section="want"]').evaluate(d => !d.open), 'groups not collapsed by default');
     const who = await sh('[data-section="who"] [data-field]').evaluateAll(els => els.map(e => e.dataset.field));
     const want = await sh('[data-section="want"] [data-field]').evaluateAll(els => els.map(e => e.dataset.field));
-    check(['age','height','weight','endowment','body','position'].every(f => who.includes(f)), 'who ' + who);
-    check(want.join() === 'location,lookingfor,into,expression,comfort,fetishes,kinks,interaction', 'want ' + want);
-    const h = await sh('[data-section="who"] > summary').boundingBox(), l = await sh('#label-body').boundingBox();
-    check(l.x >= h.x + 8, 'label not indented ' + JSON.stringify({ h: h.x, l: l.x }));
-    await sh('[data-section="want"] > summary').click(); check(await sh('[data-field="kinks"]').isHidden(), 'section did not collapse');
-    await sh('[data-section="want"] > summary').click();
+    check(who.join() === 'position,age,height,weight,endowment,body,expression', 'who ' + who);
+    check(want.join() === 'lookingfor,into,comfort,fetishes,kinks,interaction', 'want ' + want);
+    check(await sh('[data-remove-field]').count() === 0 && await sh('#add-field').count() === 0, 'full form has picker or × buttons');
+    const r = await sh('#reset').boundingBox(), d = await sh('#apply').boundingBox();
+    check(r.x < d.x, 'Reset not left of Done');
+    check((await sh('[data-builder="position"]').locator('.combo-input').getAttribute('placeholder')) === 'Choose positions…', 'position placeholder');
   });
-  await test('Pin icons: globe = visiting, mask = anonymous, check = verified, no picture = no photo', async () => {
+  await test('Require photos is a switch (off = no constraint); Host and Travel are independent chips', async () => {
+    check(await sh('[data-switch="photo"]').getAttribute('role') === 'switch' && !(await sh('[data-switch="photo"]').isChecked()), 'switch');
+    check((await sh('[data-chips="attr:location"] .chip').allTextContents()).join() === 'Host,Travel', 'chips');
+  });
+  await test('Pin icons: globe = visiting, mask = anonymous, check = verified; Require photos', async () => {
     await page.evaluate(ids => {
       const add = (id, html) => document.getElementById(id).insertAdjacentHTML('beforeend', html);
       add(ids.a, '<img class="pin-photo" src="https://sniffies.com/p/a.jpg" style="width:44px;height:44px"><span class="icon-globe"></span>');
@@ -383,44 +412,73 @@ const check = (c, m) => { if (!c) throw new Error(m); };
     let v = await vis(); check(v.a && !v.b && !v.c && !v.e, 'visiting yes ' + JSON.stringify(v));
     await seg('visiting','no').click(); await wait();
     v = await vis(); check(!v.a && v.b && v.c && v.e, 'visiting no ' + JSON.stringify(v));
-    await seg('visiting','any').click();
+    await seg('visiting','no').click(); await wait(); check((await chosen('visiting')).length === 0, 'visiting not cleared');
     await pick('ptype','Anonymous'); v = await vis(); check(!v.a && v.b && !v.c && !v.e, 'anonymous ' + JSON.stringify(v));
     await pick('ptype','Anonymous'); await pick('ptype','Verified'); v = await vis(); check(!v.a && !v.b && v.c && !v.e, 'verified ' + JSON.stringify(v));
     await pick('ptype','Verified'); await pick('ptype','Registered'); v = await vis(); check(v.a && !v.b && !v.c && v.e, 'registered ' + JSON.stringify(v));
     await pick('ptype','Registered');
-    await seg('photo','yes').click(); await wait(); v = await vis(); check(v.a && !v.b && v.c && !v.e, 'photo yes ' + JSON.stringify(v));
-    await seg('photo','no').click(); await wait(); v = await vis(); check(!v.a && v.b && !v.c && v.e, 'photo no ' + JSON.stringify(v));
-    await sh('#reset').click(); await wait();
+    await seg('photo','yes').click(); await wait(); v = await vis(); check(v.a && !v.b && v.c && !v.e, 'require photos ' + JSON.stringify(v));
+    check(await sh('.switch-text').textContent() === 'On', 'switch text');
+    await seg('photo','yes').click(); await wait(); v = await vis(); check(v.a && v.b && v.c && v.e, 'switch off did not clear ' + JSON.stringify(v));
+    await resetAll();
     await sh('#settings-button').click();
     const diag = await sh('#diagnostics').textContent();
     check(diag.includes('Map pin icons seen:') && diag.includes('anonymous') && diag.includes('verifiedbadge'), diag.split('\n').slice(-3).join(' / '));
     await sh('#settings-button').click();
   });
-  await test('Form Builder: starters, add several from one picker, × removes and clears, off restores all', async () => {
+  await test('Form builder: starters, picker under Profile & preferences, group order, × clears with Undo, Match tabs have no picker', async () => {
     await seg('chat','with').click(); await wait();
     await sh('#settings-button').click(); await sh('#form-builder [data-value="yes"]').click(); await sh('#settings-button').click(); await wait();
     const fields = await sh('#form [data-field]').evaluateAll(els => els.map(e => e.dataset.field));
-    check(fields.join() === 'online,location,photo,ptype,chat,position,age,comfort', 'starters (+ comfort, which holds the default No PNP rule) ' + fields);
-    check(await sh('#builder-bar .hint').isVisible(), 'no hint line');
-    check((await sh('[data-seg="chat"] button').allTextContents()).join() === 'Yes,No', 'Any still offered');
+    check(fields.join() === 'online,chat,photo,location,ptype,position,age,comfort', 'starters (+ comfort, which holds the default No PNP rule) ' + fields);
+    check(await sh('[data-group="prefs"] .card-title').textContent() === 'Profile & preferences', 'prefs card');
+    check(await sh('[data-group="prefs"] #add-field').count() === 1 && await sh('#add-field').getAttribute('placeholder') === 'Add a filter…', 'picker');
+    check(await sh('#builder-bar .hint').textContent() === 'A few fields are shown by default. Add or remove filters anytime.', 'hint');
+    const bar = await sh('#add-field').boundingBox(), first = await sh('[data-field="position"]').boundingBox();
+    check(bar.y < first.y, 'picker not above the profile fields');
+    check((await sh('.subhead').allTextContents()).join('|') === 'Who they are|What they want', 'subheads');
+    check(await sh('[data-section]').count() === 0, 'builder has accordions');
+    const on = await sh('[data-select="activity"]').boundingBox(), ch = await sh('[data-select="chat"]').boundingBox();
+    check(Math.abs(on.y - ch.y) < 3, 'Online status and Chat history not on one row');
     await sh('#add-field').click();
     const offered = await sh('#add-field-list [role="option"]').allTextContents();
-    check(!offered.includes('Online') && offered.includes('Kinks') && offered.includes('Visiting'), 'offered ' + offered);
-    await sh('#add-field-list [role="option"]').filter({ hasText: /^Kinks$/ }).click();
-    await sh('#add-field-list [role="option"]').filter({ hasText: /^Visiting$/ }).click();
-    await sh('#add-field').press('Escape');
+    check(!offered.includes('Online status') && offered.includes('Visiting') && offered.includes('Kinks') && offered.includes('Weight'), 'offered ' + offered);
+    await sh('#add-field-list [role="option"]').filter({ hasText: /^Kinks$/ }).click(); await wait(100);
+    await sh('#add-field-list [role="option"]').filter({ hasText: /^Weight$/ }).click(); await wait(100);
+    await sh('.card-title').first().click();
     const after = await sh('#form [data-field]').evaluateAll(els => els.map(e => e.dataset.field));
-    check(after.slice(-2).join() === 'kinks,visiting', 'added ' + after);
+    check(after.indexOf('weight') < after.indexOf('comfort') && after.indexOf('kinks') > after.indexOf('comfort'), 'late Who field not above What ' + after);
+    // A shared field with rules on a Match tab: removing it says so and Undo restores it.
+    await sh('[data-rule-group="top"]').click(); await wait();
+    check(await sh('#add-field').count() === 0 && await sh('[data-remove-field]').count() === 0, 'Match tab has picker or ×');
+    await addRule('attr:kinks','Leather');
+    await sh('[data-rule-group="filters"]').click(); await wait();
+    await sh('[data-remove-field="kinks"]').click(); await wait();
+    check((await sh('#notice span').textContent()).includes('Top Match'), 'no cross-tab notice: ' + await sh('#notice span').textContent());
+    await sh('#undo').click(); await wait();
+    await sh('[data-rule-group="top"]').click(); await wait();
+    check((await chosen('attr:kinks')).join().includes('Leather'), 'Undo did not restore Top Match rule');
+    await sh('[data-rule-group="filters"]').click(); await wait();
     check(!(await vis()).b, 'chat filter should still apply');
     await sh('[data-remove-field="chat"]').click(); await wait();
     check(await sh('[data-field="chat"]').count() === 0 && (await vis()).b, 'remove did not clear chat');
-    await sh('#add-field').click(); check((await sh('#add-field-list [role="option"]').allTextContents()).includes('Chat History'), 'removed field not re-addable');
-    await sh('#add-field-list [role="option"]').filter({ hasText: /^Chat History$/ }).click(); await sh('#add-field').press('Escape');
-    check(await sh('[data-seg="chat"] [aria-checked="true"]').count() === 0, 're-added field not fresh');
+    await sh('#add-field').click(); check((await sh('#add-field-list [role="option"]').allTextContents()).includes('Chat history'), 'removed starter not re-addable');
+    await sh('#add-field-list [role="option"]').filter({ hasText: /^Chat history$/ }).click(); await sh('.card-title').first().click();
+    check(await segValue('chat') === 'none', 're-added field not blank');
     await boot(); await openPanel();
-    check((await sh('#form [data-field]').count()) === 10 && await sh('#builder-bar').isVisible(), 'layout not kept after reload');
+    check((await sh('#form [data-field]').count()) === 10 && await sh('#add-field').isVisible(), 'layout not kept after reload');
     await sh('#settings-button').click(); await sh('#form-builder [data-value="no"]').click(); await sh('#settings-button').click(); await wait();
-    check(await sh('#form [data-field]').count() === 19 && await sh('#builder-bar').isHidden(), 'full form not restored');
+    check(await sh('#form [data-field]').count() === 19 && await sh('#add-field').count() === 0, 'full form not restored');
+    await resetAll();
+  });
+  await test('Reset clears only the current tab and keeps the field list', async () => {
+    await pick('attr:lookingfor','Friends');
+    await sh('[data-rule-group="top"]').click(); await pick('attr:lookingfor','Dates');
+    await sh('#reset').click(); await wait();
+    check((await chosen('attr:lookingfor')).length === 0, 'Top not cleared');
+    await sh('[data-rule-group="filters"]').click(); await wait();
+    check((await chosen('attr:lookingfor')).join() === 'Friends', 'Filters was cleared too');
+    await resetAll();
   });
   await test('Tabs: one line each, equal height', async () => {
     const boxes = await sh('[data-rule-group]').evaluateAll(els => els.map(e => [e.getBoundingClientRect().height, e.scrollWidth <= e.clientWidth + 1]));
@@ -448,10 +506,10 @@ const check = (c, m) => { if (!c) throw new Error(m); };
     await openPanel();
     const b = await sh('#panel').boundingBox();
     check(b.x >= 0 && b.y >= 0 && b.x + b.width <= 375 && b.y + b.height <= 667, JSON.stringify(b));
-    const chipBox = await sh('[data-builder="attr:location"] .combo-input').boundingBox();
-    check(chipBox && chipBox.height >= 36, 'picker too small ' + JSON.stringify(chipBox));
-    const segBox = await sh('[data-seg="activity"] button').first().boundingBox();
-    check(segBox && segBox.height >= 30, 'segment too small ' + JSON.stringify(segBox));
+    const chipBox = await sh('[data-chips="attr:location"] .chip').first().boundingBox();
+    check(chipBox && chipBox.height >= 32, 'chip too small ' + JSON.stringify(chipBox));
+    const selBox = await sh('[data-select="activity"]').boundingBox();
+    check(selBox && selBox.height >= 34, 'dropdown too small ' + JSON.stringify(selBox));
     const tabs = await sh('[data-rule-group]').evaluateAll(els => els.map(e => [Math.round(e.getBoundingClientRect().height), e.scrollWidth <= e.clientWidth + 1]));
     check(tabs.every(([h, fits]) => h === tabs[0][0] && fits), 'tabs wrap or truncate on phone ' + JSON.stringify(tabs));
   });
